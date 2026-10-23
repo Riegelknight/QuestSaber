@@ -786,10 +786,12 @@ namespace QuestSaber
         /// the secured room boundary internally (safety function); the
         /// floor tracking (floor as tracking origin) remains unaffected.</summary>
         public static readonly bool SuppressGuardianBoundary = true;
-        /// <summary>Fixed foveated rendering level (Off/Low/Medium/High/HighTop). "High"
-        /// saves the most fill rate (important for 120 Hz); the outer image edge becomes
-        /// softer in the process. Reduce to Medium/Off if needed.</summary>
-        public const OVRManager.FoveatedRenderingLevel FoveationLevel = OVRManager.FoveatedRenderingLevel.High;
+        /// <summary>Fixed foveated rendering level (Off/Low/Medium/High/HighTop).
+        /// OFF on purpose: with "High" only the centre of the view was rendered at full
+        /// resolution and the whole periphery looked blocky/pixelated (device feedback:
+        /// "only the middle is rendered correctly"). The Quest 3 has enough headroom at
+        /// 120 Hz without FFR - sharpness wins over the saved fill rate here.</summary>
+        public const OVRManager.FoveatedRenderingLevel FoveationLevel = OVRManager.FoveatedRenderingLevel.Off;
 
         // ---------- Quest 3 quality extras (see MetaExtras.cs) ----------
         /// <summary>Quest 3 local dimming: stronger LCD contrast (better blacks in VR).
