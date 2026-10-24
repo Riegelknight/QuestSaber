@@ -230,7 +230,7 @@ namespace QuestSaber
 
         private const int IdPlayers = 103, IdHeight = 106,
                           IdDelay = 108,
-                          IdClose = 109, IdDiff = 110, IdSongList = 120,
+                          IdClose = 109, IdDiff = 110, IdChar = 111, IdSongList = 120,
                           // Developer switch: passthrough on/off (global, persistent).
                           IdPassthrough = 113,
                           IdVisual = 114,
@@ -1058,6 +1058,10 @@ namespace QuestSaber
             // ---- Next song: X (left) short - during play ----
             if (Phase == GamePhase.Playing && _input.LeftXWasPressedThisFrame)
             {
+                var next = _songs[(_songIndex + 1) % _songs.Count];
+                // Standard is mandatory for X; only a map without any Standard chart
+                // falls back to its first available mode.
+                if (!next.SelectCharacteristicByName("Standard")) next.SelectCharacteristic(0);
                 LoadSong(_songIndex + 1);
             }
 

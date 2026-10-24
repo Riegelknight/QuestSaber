@@ -290,7 +290,7 @@ namespace QuestSaber
         /// QuestSaberSongs folder at the storage root first, then the legacy
         /// Download/QuestSaberSongs, the app-own "Songs" and the SAF inbox
         /// "SongsImported"), merges them WITHOUT duplicates and falls back to the demo song.
-        /// Prefers the "Standard" characteristic + highest difficulty.
+        /// Loads all characteristics (Standard, OneSaber, 90Degree, 360Degree, Lightshow, ...); Standard is preferred as default when present.
         /// </summary>
         public static List<SongMeta> LoadSongList()
         {
@@ -394,58 +394,70 @@ namespace QuestSaber
         private static SongMeta BuildMetaFromInfo(string folderName, string folderPath, InfoJson info,
             bool isDemo, string audioName, string audioPath, string rawInfoJson = null)
         {
-            // ONLY the Standard characteristic is playable. Special modes like OneSaber
-            // ("one-handed"), 360°/90° or lightshow stay completely disabled -
-            // songs without a Standard set are skipped.
-            var set = info._difficultyBeatmapSets?.FirstOrDefault(s => string.Equals(
-                s._beatmapCharacteristicName, "Standard", StringComparison.OrdinalIgnoreCase));
-            if (set == null) return null; // no Standard set: skip song
+            var sets = info._difficultyBeatmapSets ?? new List<InfoJson.DifficultySet>();
+            if (sets.Count == 0) return null;
 
-            var diffs = set._difficultyBeatmaps ?? new List<InfoJson.DifficultySet.Difficulty>();
-            var ordered = diffs
-                .Where(d => !string.IsNullOrEmpty(d._beatmapFilename))
-                .OrderBy(d => DifficultyRank(d._difficulty))
-                .ToList();
-            if (ordered.Count == 0) throw new InvalidDataException("No beatmap files");
-
-            // NJS/spawn offset per difficulty: v2.0 directly on the entry, v2.1 in _customData
-            var difficultyList = new List<SongDifficulty>();
-            foreach (var d in ordered)
+            string keyBase = isDemo ? SongMeta.DemoKey : folderName;
+            var characteristics = new List<SongCharacteristic>();
+            foreach (var set in sets)
             {
-                float njs = d._noteJumpMovementSpeed;
-                float beatOffset = d._noteJumpStartBeatOffset;
-                if (d._customData != null)
+                string setName = set._beatmapCharacteristicName ?? "Standard";
+                var diffs = set._difficultyBeatmaps ?? new List<InfoJson.DifficultySet.Difficulty>();
+                var ordered = diffs
+                    .Where(d => !string.IsNullOrEmpty(d._beatmapFilename))
+                    .OrderBy(d => DifficultyRank(d._difficulty))
+                    .ToList();
+                if (ordered.Count == 0) continue;
+
+                var difficultyList = new List<SongDifficulty>();
+                // Highscore keys: Standard keeps the legacy format "Song|Difficulty";
+                // every other mode gets the characteristic in between
+                // ("Song|90Degree|Expert"). The demo uses DemoKey (not the folder
+                // name) so that the old "__demo__" entries still match it
+                // (see MigrateLegacyScores).
+                string prefix = string.Equals(setName, "Standard", StringComparison.OrdinalIgnoreCase)
+                    ? keyBase : keyBase + "|" + setName;
+                foreach (var d in ordered)
                 {
-                    if (d._customData._noteJumpMovementSpeed > 0f) njs = d._customData._noteJumpMovementSpeed;
-                    if (d._customData._noteJumpStartBeatOffset != 0f) beatOffset = d._customData._noteJumpStartBeatOffset;
+                    float njs = d._noteJumpMovementSpeed;
+                    float beatOffset = d._noteJumpStartBeatOffset;
+                    if (d._customData != null)
+                    {
+                        if (d._customData._noteJumpMovementSpeed > 0f) njs = d._customData._noteJumpMovementSpeed;
+                        if (d._customData._noteJumpStartBeatOffset != 0f) beatOffset = d._customData._noteJumpStartBeatOffset;
+                    }
+                    string diffName = string.IsNullOrEmpty(d._difficulty) ? "Normal" : d._difficulty;
+                    var sd = new SongDifficulty
+                    {
+                        Name = diffName,
+                        Rank = DifficultyRank(diffName),
+                        BeatmapFileName = MapFileNameFor(isDemo, d._beatmapFilename),
+                        NoteJumpMovementSpeed = njs,
+                        NoteJumpStartBeatOffset = beatOffset,
+                        Key = prefix + "|" + diffName
+                    };
+                    difficultyList.Add(sd);
                 }
-                string diffName = string.IsNullOrEmpty(d._difficulty) ? "Normal" : d._difficulty;
-                difficultyList.Add(new SongDifficulty
-                {
-                    Name = diffName,
-                    Rank = DifficultyRank(diffName),
-                    BeatmapFileName = MapFileNameFor(isDemo, d._beatmapFilename),
-                    NoteJumpMovementSpeed = njs,
-                    NoteJumpStartBeatOffset = beatOffset,
-                });
+                characteristics.Add(new SongCharacteristic { Name = setName, Difficulties = difficultyList });
             }
 
-            int legacyIndex = difficultyList.Count - 1;
+            if (characteristics.Count == 0) throw new InvalidDataException("No beatmap files");
+
+            int charIndex = characteristics.FindIndex(c => string.Equals(c.Name, "Standard", StringComparison.OrdinalIgnoreCase));
+            if (charIndex < 0) charIndex = 0;
+            var firstCharDiffs = characteristics[charIndex].Difficulties;
+            int legacyIndex = firstCharDiffs.Count - 1;
             int bestRank = -1;
-            for (int i = 0; i < difficultyList.Count; i++)
+            for (int i = 0; i < firstCharDiffs.Count; i++)
             {
-                bool inFolderName = folderName.IndexOf(difficultyList[i].Name, StringComparison.OrdinalIgnoreCase) >= 0;
-                if (inFolderName && difficultyList[i].Rank > bestRank)
+                bool inFolderName = folderName.IndexOf(firstCharDiffs[i].Name, StringComparison.OrdinalIgnoreCase) >= 0;
+                if (inFolderName && firstCharDiffs[i].Rank > bestRank)
                 {
                     legacyIndex = i;
-                    bestRank = difficultyList[i].Rank;
+                    bestRank = firstCharDiffs[i].Rank;
                 }
             }
-            // Highscore key: the demo uses DemoKey (not the folder name) so that the
-            // old "__demo__" entries still match it (see MigrateLegacyScores).
-            string keyBase = isDemo ? SongMeta.DemoKey : folderName;
-            for (int i = 0; i < difficultyList.Count; i++)
-                difficultyList[i].Key = keyBase + "|" + difficultyList[i].Name;
+            if (legacyIndex < 0 || legacyIndex >= firstCharDiffs.Count) legacyIndex = firstCharDiffs.Count - 1;
 
             var meta = new SongMeta
             {
@@ -458,7 +470,9 @@ namespace QuestSaber
                 EnvironmentName = ResolveEnvironmentName(info),
                 IsDemo = isDemo,
                 AudioPath = audioPath,
-                Difficulties = difficultyList,
+                Characteristics = characteristics,
+                SelectedCharacteristic = charIndex,
+                Difficulties = firstCharDiffs,
                 LegacyDefaultIndex = legacyIndex,
                 SelectedDifficulty = legacyIndex,
             };
@@ -1142,7 +1156,7 @@ namespace QuestSaber
                 {
                     var meta = BuildMetaFromInfo(GameConfig.DemoFolderName, "", info, true,
                         GameConfig.DemoTrackFileName, "", asset.text);
-                    // null = info without "Standard" characteristic (then the song is not playable).
+                    // null = info without ANY playable characteristic (then the song is not playable).
                     if (meta != null) return meta;
                 }
                 Debug.LogWarning("[QuestSaber] Demo info.json unreadable/without Standard difficulties"
@@ -1175,6 +1189,7 @@ namespace QuestSaber
             });
             fallback.LegacyDefaultIndex = 0;
             fallback.SelectedDifficulty = 0;
+            fallback.Characteristics.Add(new SongCharacteristic { Name = "Standard", Difficulties = fallback.Difficulties });
             fallback.ApplySelectedDifficulty();
             return fallback;
         }

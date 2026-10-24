@@ -62,7 +62,9 @@ namespace QuestSaber
             if (_current != null)
             {
                 string diffName = _current.CurrentDifficulty != null ? _current.CurrentDifficulty.Name : "-";
-                DebugLogFile.Mark("song load: '" + _current.SongName + "' diff=" + diffName +
+                string modeName = _current.CurrentCharacteristic != null ? _current.CurrentCharacteristic.Name : "-";
+                DebugLogFile.Mark("song load: '" + _current.SongName + "' mode=" + modeName +
+                                  " diff=" + diffName +
                                   " map='" + _current.MapFileName + "' notes=" + _chart._notes.Count +
                                   " obstacles=" + _chart._obstacles.Count +
                                   " scheduled=" + _noteSchedule.Count);

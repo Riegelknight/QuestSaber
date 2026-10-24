@@ -241,7 +241,35 @@ namespace QuestSaber
         [NonSerialized] public NoodleObjectData Noodle;
     }
 
-    /// <summary>A playable difficulty of a song (only Standard characteristic).</summary>
+    /// <summary>One playable mode of a song: Standard, OneSaber, 90Degree, 360Degree, Lightshow, NoArrows, ...</summary>
+    public sealed class SongCharacteristic
+    {
+        public string Name = "Standard";
+        public List<SongDifficulty> Difficulties = new();
+
+        /// <summary>Menu label: "Standard", "One Saber", "90°", "360°", "Lightshow", "No Arrows", ...</summary>
+        public string DisplayName
+        {
+            get
+            {
+                switch (Name)
+                {
+                    case "Standard": return "Standard";
+                    case "OneSaber": return "One Saber";
+                    case "90Degree": return "90°";
+                    case "360Degree": return "360°";
+                    case "NoArrows": return "No Arrows";
+                    case "Lightshow": return "Lightshow";
+                    case "Lawless": return "Lawless";
+                    default: return Name;
+                }
+            }
+        }
+
+        public bool IsStandard => string.Equals(Name, "Standard", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A playable difficulty of a song.</summary>
     public sealed class SongDifficulty
     {
         public string Name = "";               // "Easy".."ExpertPlus"
@@ -286,11 +314,22 @@ namespace QuestSaber
         public float NoteJumpMovementSpeed = 0f;   // jump speed of the notes in m/s
         public float NoteJumpStartBeatOffset = 0f; // spawn offset in beats
 
-        /// <summary>All playable Standard difficulties (ascending by rank).</summary>
+        /// <summary>All playable modes/characteristics of the song (Standard first when present; OneSaber, 90/360, Lightshow, ...).</summary>
+        public List<SongCharacteristic> Characteristics = new();
+        /// <summary>Index of the currently selected characteristic.</summary>
+        public int SelectedCharacteristic;
+
+        /// <summary>Difficulties of the CURRENTLY selected characteristic (ascending by rank).</summary>
         public List<SongDifficulty> Difficulties = new();
         /// <summary>Index of the currently selected difficulty (is persisted).</summary>
         public int SelectedDifficulty;
         public int LegacyDefaultIndex;
+
+        /// <summary>The currently selected characteristic (null if none present).</summary>
+        public SongCharacteristic CurrentCharacteristic =>
+            Characteristics != null && SelectedCharacteristic >= 0 && SelectedCharacteristic < Characteristics.Count
+                ? Characteristics[SelectedCharacteristic]
+                : null;
 
         /// <summary>The currently selected difficulty (null if none present).</summary>
         public SongDifficulty CurrentDifficulty =>
@@ -298,7 +337,8 @@ namespace QuestSaber
                 ? Difficulties[SelectedDifficulty]
                 : null;
 
-        /// <summary>Unique highscore key incl. difficulty ("Song|Difficulty").</summary>
+        /// <summary>Unique highscore key incl. characteristic + difficulty ("Song|Difficulty" for Standard;
+        /// the key of the difficulty already carries the mode, see <see cref="SongDifficulty.Key"/>).</summary>
         public string BestKey
         {
             get
@@ -308,9 +348,47 @@ namespace QuestSaber
             }
         }
 
-        /// <summary>Unique key (for best scores).</summary>
+        /// <summary>Unique key (for best scores / folder identity).</summary>
         public string Key => IsDemo ? DemoKey : FolderName;
         public const string DemoKey = "__demo__";
+
+        /// <summary>Switches to a characteristic (index into <see cref="Characteristics"/>).</summary>
+        public void SelectCharacteristic(int index)
+        {
+            if (Characteristics == null || index < 0 || index >= Characteristics.Count) return;
+            SelectedCharacteristic = index;
+            Difficulties = Characteristics[index].Difficulties ?? new List<SongDifficulty>();
+            // Try to keep the same difficulty name when switching mode, else fall back to first
+            string wanted = CurrentDifficulty != null ? CurrentDifficulty.Name : null;
+            SelectedDifficulty = 0;
+            if (!string.IsNullOrEmpty(wanted) && Difficulties != null)
+            {
+                for (int i = 0; i < Difficulties.Count; i++)
+                {
+                    if (string.Equals(Difficulties[i].Name, wanted, StringComparison.OrdinalIgnoreCase))
+                    {
+                        SelectedDifficulty = i;
+                        break;
+                    }
+                }
+            }
+            ApplySelectedDifficulty();
+        }
+
+        /// <summary>Selects characteristic by its name (e.g. "Standard", "OneSaber", "90Degree", "360Degree").</summary>
+        public bool SelectCharacteristicByName(string name)
+        {
+            if (Characteristics == null || string.IsNullOrEmpty(name)) return false;
+            for (int i = 0; i < Characteristics.Count; i++)
+            {
+                if (string.Equals(Characteristics[i].Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    SelectCharacteristic(i);
+                    return true;
+                }
+            }
+            return false;
+        }
 
         /// <summary>Adapts MapFileName/MapPath and NJS to the selected difficulty (call before LoadSong/ParseChart).</summary>
         public void ApplySelectedDifficulty()

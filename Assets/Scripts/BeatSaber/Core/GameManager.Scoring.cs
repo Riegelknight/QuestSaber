@@ -235,7 +235,11 @@ namespace QuestSaber
                 _player.SetBest(_current.BestKey, (int)Math.Min(_score, int.MaxValue));
                 Save(); // mark as "pending" - the write happens in the LoadSong flush
             }
-            // Continue seamlessly: next song (with only one it comes back immediately)
+            // Continue seamlessly: next song (with only one it comes back immediately).
+            // The next song starts on Standard again (X behavior); only a map without
+            // any Standard chart falls back to its first available mode.
+            var next = _songs[(_songIndex + 1) % _songs.Count];
+            if (!next.SelectCharacteristicByName("Standard")) next.SelectCharacteristic(0);
             LoadSong(_songIndex + 1);
         }
 

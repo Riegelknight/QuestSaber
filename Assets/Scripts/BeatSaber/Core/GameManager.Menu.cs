@@ -172,9 +172,18 @@ namespace QuestSaber
         }
 
         /// <summary>Player management: title + difficulty at the top, then player list and actions.</summary>
-        private List<HandMenu.Row> PlayersMenuRows()
+        /// <summary>Title + difficulty and - when the song has more than one - the mode row.</summary>
+        private List<HandMenu.Row> TopRows()
         {
             var rows = new List<HandMenu.Row> { TitleRow(), DifficultyRow() };
+            if (_current != null && _current.Characteristics != null && _current.Characteristics.Count > 1)
+                rows.Add(CharacteristicRow());
+            return rows;
+        }
+
+        private List<HandMenu.Row> PlayersMenuRows()
+        {
+            var rows = TopRows();
 
             // Here the highscores per player for THIS song and THIS difficulty.
             int i = 0;
@@ -224,7 +233,7 @@ namespace QuestSaber
         /// <summary>Main menu: title + difficulty, player management and all controls.</summary>
         private List<HandMenu.Row> MainMenuRows()
         {
-            var rows = new List<HandMenu.Row> { TitleRow(), DifficultyRow() };
+            var rows = TopRows();
 
             // ---- Songs from the headset itself ----
             // Fully automatic, so there is NO menu entry for it any more. The game
@@ -485,12 +494,29 @@ namespace QuestSaber
         private HandMenu.Row DifficultyRow()
         {
             string diff = _current != null && _current.CurrentDifficulty != null
-                ? _current.CurrentDifficulty.DisplayName : "—";
+                ? _current.CurrentDifficulty.DisplayName : "-";
             return new HandMenu.Row
             {
                 Text = "Difficulty",
                 Value = diff,
                 Id = IdDiff,
+                Selectable = true,
+                MultiControl = true,
+                Cycle = true
+            };
+        }
+
+        /// <summary>Mode row (Standard / One Saber / 90° / 360° / Lightshow ...): arrows cycle
+        /// through the characteristics the song offers. Only shown when the song has more than one.</summary>
+        private HandMenu.Row CharacteristicRow()
+        {
+            string mode = _current != null && _current.CurrentCharacteristic != null
+                ? _current.CurrentCharacteristic.DisplayName : "-";
+            return new HandMenu.Row
+            {
+                Text = "Mode",
+                Value = mode,
+                Id = IdChar,
                 Selectable = true,
                 MultiControl = true,
                 Cycle = true
@@ -565,6 +591,12 @@ namespace QuestSaber
                 {
                     _songIndex = (_songIndex + 1) % _songs.Count;
                     _current = _songs[_songIndex];
+
+                    // Standard is mandatory for X; only a map without any Standard chart
+                    // (e.g. a OneSaber-only download) falls back to its first available mode.
+                    if (!_current.SelectCharacteristicByName("Standard"))
+                        _current.SelectCharacteristic(0);
+
                     _songSelectionQueued = true; // reload + start on close
                     BuildMenuContent();
                     _audio.PlayUiSfx();
@@ -707,6 +739,10 @@ namespace QuestSaber
                         // when the menu closes. "No selection" = let it continue.
                         _songIndex = idx;
                         _current = _songs[idx];
+                        // Mode resets to Standard on a song change; the difficulty choice
+                        // stays persisted per song (see RestoreDifficultyChoices).
+                        if (!_current.SelectCharacteristicByName("Standard"))
+                            _current.SelectCharacteristic(0);
                         _songSelectionQueued = true; // reload on closing the menu
                     }
                     _songListOpen = false;
@@ -729,6 +765,12 @@ namespace QuestSaber
             if (id == IdDiff)
             {
                 ChangeDifficulty();
+                BuildMenuContent();
+                return;
+            }
+            if (id == IdChar)
+            {
+                ChangeCharacteristic();
                 BuildMenuContent();
                 return;
             }
@@ -951,6 +993,23 @@ namespace QuestSaber
             _current.ApplySelectedDifficulty();
             _songSelectionQueued = true; // on close it is reloaded with the new chart
             SaveDifficultyChoice();
+        }
+
+        /// <summary>Change mode (characteristic): arrows cycle through the modes the song
+        /// offers. The chosen mode is NOT persisted (unlike the difficulty) - the next
+        /// song starts on Standard again ("X" behavior): only a song without any
+        /// Standard chart stays on its first available mode.</summary>
+        private void ChangeCharacteristic()
+        {
+            if (_current == null || _current.Characteristics == null || _current.Characteristics.Count <= 1) return;
+            bool dPlus = _menu != null && _menu.LastPointerX >= 0f;
+            int n = _current.Characteristics.Count;
+            int next = dPlus
+                ? (_current.SelectedCharacteristic + 1) % n
+                : (_current.SelectedCharacteristic - 1 + n) % n;
+            _current.SelectCharacteristic(next);
+            _songSelectionQueued = true; // on close it is reloaded with the new chart
+            // Deliberately NOT saved: the mode choice is per-session only.
         }
 
         /// <summary>
