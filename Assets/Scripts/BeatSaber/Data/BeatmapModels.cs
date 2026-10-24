@@ -352,16 +352,19 @@ namespace QuestSaber
         public string Key => IsDemo ? DemoKey : FolderName;
         public const string DemoKey = "__demo__";
 
-        /// <summary>Switches to a characteristic (index into <see cref="Characteristics"/>).</summary>
+        /// <summary>Switches to a characteristic (index into <see cref="Characteristics"/>) and
+        /// keeps the previously selected difficulty NAME when the new mode offers it
+        /// (e.g. staying on "Expert"); otherwise the lowest difficulty is selected.</summary>
         public void SelectCharacteristic(int index)
         {
             if (Characteristics == null || index < 0 || index >= Characteristics.Count) return;
+            // Read the OLD difficulty name BEFORE Difficulties is rebound to the new mode's list -
+            // otherwise we compare the new list against itself and just keep the old INDEX.
+            string wanted = CurrentDifficulty != null ? CurrentDifficulty.Name : null;
             SelectedCharacteristic = index;
             Difficulties = Characteristics[index].Difficulties ?? new List<SongDifficulty>();
-            // Try to keep the same difficulty name when switching mode, else fall back to first
-            string wanted = CurrentDifficulty != null ? CurrentDifficulty.Name : null;
             SelectedDifficulty = 0;
-            if (!string.IsNullOrEmpty(wanted) && Difficulties != null)
+            if (!string.IsNullOrEmpty(wanted))
             {
                 for (int i = 0; i < Difficulties.Count; i++)
                 {

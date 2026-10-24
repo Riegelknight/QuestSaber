@@ -63,7 +63,7 @@ namespace QuestSaber
         const long RotateAboveBytes = 4L * 1024 * 1024; // 4 MB
 
         /// <summary>Heartbeat interval (seconds).</summary>
-        const float HeartbeatInterval = 10f;
+        public const float HeartbeatInterval = 10f;
 
         /// <summary>
         /// How often the log is copied into the picked song folder (Download) so it can be

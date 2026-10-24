@@ -377,9 +377,10 @@ namespace QuestSaber
         // thread, which shows up as frame hitches (see the "hitches=" field in the log
         // heartbeat). Turn it on only while chasing a specific hit problem.
         /// <summary>Per-hit diagnostics ([Hit]/[Ignore]/[Score] with the measured direction
-        /// angle). ON for the direction-tuning round (the MrSaber reference also runs
-        /// with it ON); switch off again once the angle data has been confirmed.</summary>
-        public static readonly bool LogHitDiagnostics = true;
+        /// angle). OFF for normal play: every line was a synchronous flush on the main
+        /// thread and measurably cost frames. The angle data was confirmed; flip ON only
+        /// while chasing a specific hit problem.</summary>
+        public static readonly bool LogHitDiagnostics = false;
 
         // ---------- Controller haptics (vibration feedback) ----------
         // Relative intensities: light < notes < mines. All values tunable centrally here.

@@ -227,13 +227,14 @@ namespace QuestSaber
         // Is the shared Download folder usable (real write probe)? Checked once at start so
         // the menu does not have to ask java on every rebuild.
         private bool _songFolderUsable;
+        /// <summary>Next permitted heartbeat log time - gates the per-frame state string build.</summary>
+        private float _nextHeartbeatAt;
 
         private const int IdPlayers = 103, IdHeight = 106,
                           IdDelay = 108,
-                          IdClose = 109, IdDiff = 110, IdChar = 111, IdSongList = 120,
+                          IdClose = 109, IdDiff = 110, IdChar = 131, IdSongList = 120,
                           // Developer switch: passthrough on/off (global, persistent).
                           IdPassthrough = 113,
-                          IdVisual = 114,
                           // Vertical offset for notes/mines + floor-free walls (persistent).
                           IdFieldHeight = 111,
                           // Depth-follow: room moves with forward/backward movement (persistent).
@@ -1029,8 +1030,13 @@ namespace QuestSaber
             _input.Update();
 
             // Liveness marker for the on-device debug log (throttled to ~10 s).
-            // Gives the last healthy state before a hard crash.
-            DebugLogFile.Heartbeat("phase=" + Phase + " songs=" + _songs.Count);
+            // Gives the last healthy state before a hard crash. The gate here avoids
+            // building the state string EVERY frame only to have DebugLogFile discard it.
+            if (Time.realtimeSinceStartup >= _nextHeartbeatAt)
+            {
+                _nextHeartbeatAt = Time.realtimeSinceStartup + DebugLogFile.HeartbeatInterval;
+                DebugLogFile.Heartbeat("phase=" + Phase + " songs=" + _songs.Count);
+            }
 
             // Right stick left/right = rotate room; left stick up/down = floor offset.
             // Only outside the song list (there the stick pages through the songs).
@@ -1058,6 +1064,7 @@ namespace QuestSaber
             // ---- Next song: X (left) short - during play ----
             if (Phase == GamePhase.Playing && _input.LeftXWasPressedThisFrame)
             {
+                if (_songs.Count == 0) return; // e.g. the running song was deleted and the rescan came back empty
                 var next = _songs[(_songIndex + 1) % _songs.Count];
                 // Standard is mandatory for X; only a map without any Standard chart
                 // falls back to its first available mode.
