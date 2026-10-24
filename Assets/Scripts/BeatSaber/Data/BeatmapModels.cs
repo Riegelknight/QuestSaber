@@ -122,6 +122,19 @@ namespace QuestSaber
         /// <summary>Color boost events (v4 "colorBoostBeatmapEvents" / v2 _customData).</summary>
         [NonSerialized] public List<ColorBoostModel> BoostEvents = new();
 
+        /// <summary>Meta side effects of the chart parse (re-applied on cache hits, see
+        /// BeatmapParser.ApplyChartMetaOverrides): the difficulty .dat's own NJS/spawn
+        /// offset overrides (Valid = <see cref="HasJumpOverride"/>) and its env color
+        /// overrides (per-slot nullable, Valid = <see cref="HasEnvOverride"/>).</summary>
+        [NonSerialized] public bool HasJumpOverride;
+        [NonSerialized] public float NjsOverride;
+        [NonSerialized] public float OffsetOverride;
+        [NonSerialized] public bool HasEnvOverride;
+        [NonSerialized] public Color? EnvColorLeft;
+        [NonSerialized] public Color? EnvColorRight;
+        [NonSerialized] public Color? EnvColorLeftBoost;
+        [NonSerialized] public Color? EnvColorRightBoost;
+
         /// <summary>Chart-wide Noodle data (tracks, point definitions, events, fake objects).
         /// Null if the map contains no Noodle data.</summary>
         [NonSerialized] public NoodleChartData Noodle;
@@ -306,6 +319,26 @@ namespace QuestSaber
         public Color EnvColorRight = new Color(0.1882353f, 0.675294f, 1f);
         public Color EnvColorLeftBoost = new Color(0.85f, 0.085f, 0.085f);
         public Color EnvColorRightBoost = new Color(0.1882353f, 0.675294f, 1f);
+
+        /// <summary>Info-level snapshot of the colors above (set once when the meta is
+        /// built). A difficulty .dat can override the scheme; <see cref="ResetEnvColorsToBase"/>
+        /// restores it, otherwise a chart WITHOUT custom colors "inherits" the previous
+        /// difficulty's override after a mode/difficulty switch.</summary>
+        public bool HasEnvironmentColorsBase;
+        public Color EnvColorLeftBase = new Color(0.85f, 0.085f, 0.085f);
+        public Color EnvColorRightBase = new Color(0.1882353f, 0.675294f, 1f);
+        public Color EnvColorLeftBoostBase = new Color(0.85f, 0.085f, 0.085f);
+        public Color EnvColorRightBoostBase = new Color(0.1882353f, 0.675294f, 1f);
+
+        /// <summary>Restores the info-level env colors (see base fields above).</summary>
+        public void ResetEnvColorsToBase()
+        {
+            HasEnvironmentColors = HasEnvironmentColorsBase;
+            EnvColorLeft = EnvColorLeftBase;
+            EnvColorRight = EnvColorRightBase;
+            EnvColorLeftBoost = EnvColorLeftBoostBase;
+            EnvColorRightBoost = EnvColorRightBoostBase;
+        }
         public bool IsDemo = false;
         public string AudioPath = "";          // absolute path of the audio file (no demo)
         public string MapPath = "";            // absolute path of the .dat of the selected difficulty

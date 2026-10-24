@@ -196,6 +196,11 @@ namespace QuestSaber
                 AddPiece(upper, wPos, wRot, wScale, normal, roomScale);
                 AddPiece(lower, wPos, wRot, wScale, -normal, roomScale);
             }
+            // Deactivate IMMEDIATELY: the intact link mesh and the two freshly
+            // created hulls otherwise overlap in the same position for this one
+            // frame (Destroy happens at end of frame) - visible Z-fighting on the
+            // cut frame.
+            copy.SetActive(false);
             Object.Destroy(copy);
         }
 

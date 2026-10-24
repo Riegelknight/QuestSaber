@@ -26,10 +26,13 @@ namespace QuestSaber
         /// <summary>Spline identifier: "splineCatmullRom" (position/rotation only).</summary>
         public const string SplineCatmullRom = "splineCatmullRom";
 
-        /// <summary>Evaluates an easing name. Unknown/null = Linear (t).</summary>
+        /// <summary>Evaluates an easing name. Unknown/null = Linear (t). Matching is
+        /// case-insensitive because maps in the wild spell the easings differently
+        /// (Heck writes lowercase, some tools CamelCase).</summary>
         public static float Evaluate(string name, float t)
         {
             if (string.IsNullOrEmpty(name)) return t;
+            name = name.ToLowerInvariant();
 
             switch (name)
             {

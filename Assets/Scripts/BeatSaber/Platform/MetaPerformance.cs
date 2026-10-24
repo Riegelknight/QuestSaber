@@ -145,7 +145,7 @@ namespace QuestSaber
                 if (differs && Application.isFocused &&
                     Time.realtimeSinceStartup >= _nextRefreshWriteTime)
                 {
-                    OVRPlugin.systemDisplayFrequency = hz;
+                    OVRPlugin.systemDisplayFrequency = wanted;
                     _nextRefreshWriteTime = Time.realtimeSinceStartup + RefreshWriteCooldownSeconds;
                     _refreshWrites++;
                     wrote = true;
@@ -245,7 +245,11 @@ namespace QuestSaber
             if (Application.isEditor || !OVRPlugin.initialized) return;
             if (DesiredRefreshHz <= 1f) return;
             if (AppliedRefreshHz >= DesiredRefreshHz - 1f) return;
-            if (_refreshRetries >= MaxRefreshRetries) return;
+            if (_refreshRetries >= MaxRefreshRetries)
+            {
+                if (AppliedRefreshHz >= DesiredRefreshHz - 1f) _refreshRetries = 0;
+                return;
+            }
             // Focus loss is exactly when the runtime refuses the request
             // (Failure_OperationFailed): wait for the focus to come back.
             if (!Application.isFocused) return;
@@ -638,7 +642,11 @@ namespace QuestSaber
                 float dt = Time.unscaledDeltaTime;
                 sumDelta += dt;
                 frames++;
-                window += dt;
+                // The window advances by the REAL elapsed time of the sample cycle,
+                // not by the single sampled frame's dt. Adding the dt (~8 ms) turned the
+                // configured 3 s window into ~36 s of real time, so the downgrade fired
+                // roughly 10x later than documented.
+                window += MetaPerformance.GovernorSampleSeconds;
 
                 if (window >= MetaPerformance.GovernorWindowSeconds)
                 {

@@ -527,7 +527,7 @@ namespace QuestSaber
                 if (a.Id != b.Id || a.Selectable != b.Selectable || a.MultiControl != b.MultiControl
                     || a.RightValue != b.RightValue || a.Button != b.Button || a.Title != b.Title
                     || a.Card != b.Card || a.FontSize != b.FontSize || a.Cycle != b.Cycle
-                    || a.Deletable != b.Deletable
+                    || a.Deletable != b.Deletable || a.Height != b.Height
                     || a.Text != b.Text || a.Background != b.Background)
                     return false;
             }

@@ -34,18 +34,18 @@ namespace QuestSaber.Environment
 
             if (laserSpeedEvent == null)
             {
-                for (int i = 0; i < targets.Count; i++)
-                    SetLaserRotation(targets[i], step * i, defaultRotations[i]);
+                for (int i = 0; i < activeTargets.Count; i++)
+                    SetLaserRotation(activeTargets[i], step * i, defaultRotations[i]);
                 return;
             }
 
-            for (int i = 0; i < targets.Count; i++)
+            for (int i = 0; i < activeTargets.Count; i++)
             {
                 float angle;
                 if (laserModeParity || laserSpeedEvent.RotationSpeed < Mathf.Epsilon)
                     angle = laserSpeedEvent.GetLaserRotationWithStep(EnvironmentClock.CurrentTime, rotateClockwiseDefault, step, i);
                 else angle = laserSpeedEvent.GetLaserRotation(EnvironmentClock.CurrentTime, i);
-                SetLaserRotation(targets[i], angle, defaultRotations[i]);
+                SetLaserRotation(activeTargets[i], angle, defaultRotations[i]);
             }
         }
 

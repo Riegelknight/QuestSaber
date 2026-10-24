@@ -234,7 +234,19 @@ namespace QuestSaber
         {
             EnsureRunner();
             Pool pool = PoolFor(key, factory);
-            GameObject go = pool.Free.Count > 0 ? pool.Free.Pop() : Object.Instantiate(pool.Prefab);
+            GameObject go;
+            if (pool.Free.Count > 0)
+            {
+                go = pool.Free.Pop();
+            }
+            else
+            {
+                go = Object.Instantiate(pool.Prefab);
+                // Clones must survive scene loads exactly like the DDOL templates -
+                // otherwise the pool stacks later hold destroyed objects and
+                // ReleaseDue()/Pop() touch destroyed references.
+                if (go.scene.IsValid()) Object.DontDestroyOnLoad(go);
+            }
             var t = go.transform;
             t.SetPositionAndRotation(position, rotation);
             t.localScale = Vector3.one * Mathf.Max(0.01f, scale);
@@ -497,7 +509,18 @@ namespace QuestSaber
 
             EnsureRunner();
 
-            GameObject go = pool.Free.Count > 0 ? pool.Free.Pop() : Object.Instantiate(pool.Prefab);
+            GameObject go;
+            if (pool.Free.Count > 0)
+            {
+                go = pool.Free.Pop();
+            }
+            else
+            {
+                go = Object.Instantiate(pool.Prefab);
+                // Same DDOL-requirement as the code-built path: pooled clones must
+                // survive scene loads or the pool ends up holding destroyed objects.
+                if (go.scene.IsValid()) Object.DontDestroyOnLoad(go);
+            }
             var t = go.transform;
             t.SetPositionAndRotation(worldPosition, GameConfig.ParticleRotation);
             t.localScale = Vector3.one * Mathf.Max(0.01f, scale);

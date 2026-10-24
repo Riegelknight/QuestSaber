@@ -1,11 +1,13 @@
 // ==============================================================================
-//  OcclusionMarker - no-op replacement for ArcViewer's occlusion script.
+//  OcclusionMarker - occlusion data provider for ArcViewer's LaserDataHandler.
 // ==============================================================================
-//  Used by ArcViewer's LaserDataHandler (GPU laser buffer for the
-//  DiffusePlatformShader). MrSaber's DiffusePlatformShader no longer uses these
-//  buffers - the file exists only so that the GUID-faithful
-//  scene reference binds cleanly (otherwise "missing script ..." warning).
-//  Fields 1:1 as in the original, so that scene values bind.
+//  Used by ArcViewer's LaserDataHandler (GPU laser/occlusion buffer). NOTE: the
+//  DiffusePlatformShader DOES use these buffers (see LaserDataHandler.OnEnable
+//  + DiffusePlatformShader `_OcclusionColors/_OcclusionOrigins`) - they provide
+//  the soft shadow falloff of the laser beams on the platform. The class exists
+//  so that the GUID-faithful scene reference binds cleanly (otherwise
+//  "missing script ..." warning). Fields 1:1 as in the original, so that scene
+//  values bind.
 // ==============================================================================
 using UnityEngine;
 

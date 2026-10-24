@@ -6,7 +6,7 @@
 //  Here we build a tasteful 16/32-beat pattern from the existing palette
 //  colors (EnvironmentColorTable + map env colors):
 //   - Rings/tunnel:      color change red/blue every 8 beats
-//   - Back lasers:       antiphase every 8 beats (moving transition)
+//   - Back lasers:       antiphase every 8 beats (hard on/off switches)
 //   - Lasers left/right: flash every 4 beats, sides offset
 //   - Center:            flash on 16th accent
 //   - Laser spin:        new direction/stop mix every 16 beats
@@ -48,7 +48,8 @@ namespace QuestSaber.Environment
                     Add(types, beats, values, floats, hasColor, colors,
                         LightEventType.Rings, b, main);
 
-                // Back lasers: antiphase to the rings, soft transition.
+                // Back lasers: antiphase to the rings (hard color switch on/off - the
+                // AutoLightshow writes only solid on/off values, no transition events).
                 if (b % 8f < 0.01f)
                     Add(types, beats, values, floats, hasColor, colors,
                         LightEventType.BackLasers, b, anti);

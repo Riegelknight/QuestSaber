@@ -449,10 +449,22 @@ namespace QuestSaber.Environment
             // Like ArcViewer: EVERY base event (also ring spin 8/9, laser speed 12/13)
             // turns the animation on - not only the color events 0-4. Otherwise
             // maps that only have ring/laser events would remain wrongly static.
-            bool hasEvents = types.Count > 0;
+            // Count only types the switch above actually handles: unsupported /
+            // environment-specific types (e.g. Billie versions) are silently dropped;
+            // a map made ONLY of those must still fall back to the static lighting
+            // instead of being treated as "animated" and left pitch-dark.
+            bool hasEvents = HandledEventCount > 0;
             StaticLights = !hasEvents;
             if (StaticLights) UpdateLightParameters();
         }
+
+        /// <summary>Number of events the dispatcher above actually stored (all event
+        /// types WITHOUT a case are dropped there).</summary>
+        private static int HandledEventCount =>
+            BackLaserEvents.Count + RingEvents.Count + LeftLaserEvents.Count +
+            RightLaserEvents.Count + CenterLightEvents.Count + LeftLaserSpeedEvents.Count +
+            RightLaserSpeedEvents.Count + EnvironmentRingManager.AllRingRotationEvents.Count +
+            EnvironmentRingManager.RingZoomEvents.Count;
 
         private static void PopulateLaserRotationEventData()
         {

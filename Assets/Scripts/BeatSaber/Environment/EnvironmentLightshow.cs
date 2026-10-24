@@ -58,6 +58,11 @@ namespace QuestSaber.Environment
         public float Time
         {
             get => _time;
+            // NOTE: writes through THIS setter only make sense when the caller knows the
+            // current song beat (EnvironmentClock.CurrentBeat is updated by
+            // EnvironmentDirector.Tick; the game currently always passes 0). Every
+            // runtime event is constructed through the Beat setter (seconds are derived);
+            // if a future code path needs .Time writes, feed it a real beat first.
             set { _time = value; _beat = EnvironmentClock.CurrentBeat; }
         }
     }

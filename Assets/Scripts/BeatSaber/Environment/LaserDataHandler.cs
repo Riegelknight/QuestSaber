@@ -41,6 +41,11 @@ namespace QuestSaber.Environment
         private Vector4[] occlusionDirections;
         private Vector4[] occlusionFalloffInfos;
 
+        // World pose at the last full buffer build (see LateUpdate for why it is tracked).
+        private Vector3 _lastWorldPos;
+        private Quaternion _lastWorldRot;
+        private Vector3 _lastWorldScale;
+
         private void UpdateLaserBuffer(bool forceUpdate = false)
         {
             // ArcViewer has a settings coupling here; we keep it fixed.
@@ -182,12 +187,36 @@ namespace QuestSaber.Environment
 
         private void LateUpdate()
         {
-            UpdateLaserBuffer();
-            UpdateOcclusionBuffer();
+            // The room can be yawed (stick), moved (depth follow) or scaled at runtime.
+            // The LightHandler Dirty flags only cover COLOR changes - world-space
+            // origins/directions that moved with the room pose would stay stale in the
+            // shader buffers, so the diffuse glow sat in the old position while the
+            // visible lasers had already rotated. Rebuild fully when this transform's
+            // world pose changed (it hangs inside the room hierarchy).
+            bool moved =
+                _lastWorldPos != transform.position ||
+                _lastWorldRot != transform.rotation ||
+                _lastWorldScale != transform.lossyScale;
+            if (moved)
+            {
+                UpdateLaserBuffer(true);
+                UpdateOcclusionBuffer(true);
+                _lastWorldPos = transform.position;
+                _lastWorldRot = transform.rotation;
+                _lastWorldScale = transform.lossyScale;
+            }
+            else
+            {
+                UpdateLaserBuffer();
+                UpdateOcclusionBuffer();
+            }
         }
 
         private void OnEnable()
         {
+            _lastWorldPos = transform.position;
+            _lastWorldRot = transform.rotation;
+            _lastWorldScale = transform.lossyScale;
             UpdateLaserBuffer(true);
             UpdateOcclusionBuffer(true);
             Debug.Log($"[QuestSaber] LaserDataHandler active: {lasers?.Length ?? 0} lasers, " +

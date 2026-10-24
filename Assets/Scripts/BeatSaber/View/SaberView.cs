@@ -197,7 +197,11 @@ namespace QuestSaber
                 float dev = Vector2.Distance(centerLocalXY, pa + ab * k);
                 if (dev < min) min = dev;
             }
-            return min == float.MaxValue ? 0f : min;
+            // No sample inside the window -> UNMEASURED, not "perfect". Returning 0 here
+            // mapped to the full 15 center points for swing that was never observed
+            // (e.g. the first cut right after the saber was extended). float.MaxValue
+            // saturates the caller's Clamp01 to 0 center points instead.
+            return min == float.MaxValue ? float.MaxValue : min;
         }
 
         // Smoothed TIP velocity (world, 5-frame average) for the cut plane/check.

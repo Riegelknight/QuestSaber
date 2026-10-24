@@ -42,8 +42,14 @@ namespace QuestSaber.Environment
 
         private void SetRotation(float angle)
         {
-            Vector3 eulerAngles = transform.localEulerAngles;
-            eulerAngles.z = angle % 360;
+            angle %= 360f;
+            // Change-guard: the events fire up to 4x per frame in the animated mode, even
+            // when nothing changed for THIS ring - rewriting localEulerAngles every time
+            // marks the whole ring hierarchy dirty (matrix recompute for hundreds of rings)
+            // with no visual difference.
+            var eulerAngles = transform.localEulerAngles;
+            if (Mathf.Abs(Mathf.DeltaAngle(eulerAngles.z, angle)) < 0.001f) return;
+            eulerAngles.z = angle;
             transform.localEulerAngles = eulerAngles;
         }
 

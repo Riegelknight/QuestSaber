@@ -171,8 +171,8 @@ namespace QuestSaber
             return _inPlayersMenu ? PlayersMenuRows() : MainMenuRows();
         }
 
-        /// <summary>Player management: title + difficulty at the top, then player list and actions.</summary>
-        /// <summary>Title + difficulty and - when the song has more than one - the mode row.</summary>
+        /// <summary>Title + difficulty and - when the song has more than one - the mode row.
+        /// Kept in one place so that the player menu and the main menu stay identical.</summary>
         private List<HandMenu.Row> TopRows()
         {
             var rows = new List<HandMenu.Row> { TitleRow(), DifficultyRow() };
@@ -181,6 +181,7 @@ namespace QuestSaber
             return rows;
         }
 
+        /// <summary>Player management: title + difficulty/mode at the top, then player list and actions.</summary>
         private List<HandMenu.Row> PlayersMenuRows()
         {
             var rows = TopRows();

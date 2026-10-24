@@ -193,6 +193,10 @@ namespace QuestSaber
         {
             RawPointDefinition.Clear();   // do not keep state from previous songs
             var result = new NoodleParseResult();
+            // Fast skip: noodle data NEVER exists without a customData (or _customData)
+            // token. Combined with the second Newtonsoft pass this avoids parsing many
+            // large chart files three times over for data that is not there.
+            if (!json.Contains("\"customData\"") && !json.Contains("\"_customData\"")) return result;
             JObject root;
             try { root = JObject.Parse(json); }
             catch (Exception ex) { Debug.LogWarning("[Noodle] JSON not readable: " + ex.Message); return result; }
@@ -219,9 +223,14 @@ namespace QuestSaber
             result.Sliders = ParseObjectArray(Field(root, v2 ? "_sliders" : "sliders") as JArray, v2);
             result.BurstSliders = ParseObjectArray(Field(root, v2 ? "_chains" : "burstSliders") as JArray, v2);
 
-            // v3/v4 use "_colorNotes"/"_bombNotes" (underscore variants) as an alternative notation
+            // v3/v4 use "_colorNotes"/"_bombNotes" (underscore variants) as an alternative notation;
+            // the remaining arrays get the same fallback so v3 charts written with underscores
+            // do not silently lose their Noodle data for walls/arcs/bursts (notes/bombs had it already).
             if (result.Notes == null) result.Notes = ParseObjectArray(Field(root, "_colorNotes") as JArray, v2);
             if (result.Bombs == null) result.Bombs = ParseObjectArray(Field(root, "_bombNotes") as JArray, v2);
+            if (result.Obstacles == null) result.Obstacles = ParseObjectArray(Field(root, "_obstacles") as JArray, v2);
+            if (result.Sliders == null) result.Sliders = ParseObjectArray(Field(root, "_sliders") as JArray, v2);
+            if (result.BurstSliders == null) result.BurstSliders = ParseObjectArray(Field(root, "_burstSliders") as JArray, v2);
 
             // ---- Fake objects (separate arrays in customData) ----
             ParseFakeNotes(result.Chart.FakeNotes, Field(customData, v2 ? "_fakeColorNotes" : "fakeColorNotes") as JArray, false);

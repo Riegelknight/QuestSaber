@@ -15,7 +15,8 @@ namespace QuestSaber
 {
     /// <summary>
     /// Reads real BeatSaver v2 maps: info.json is tried FIRST (info.dat is the fallback)
-    /// for the song metadata + Standard difficulty, and the .dat for the notes/mines/walls.
+    /// for the song metadata + ALL characteristics (incl. a real v4 info, see
+    /// NormalizeV4Info), and the .dat for the notes/mines/walls.
     /// All JSON is deserialized via Unity's JsonUtility (see the FromJson&lt;T&gt; helper)
     /// into the minimal DTO wrapper classes below.
     /// </summary>
@@ -83,6 +84,46 @@ namespace QuestSaber
             public string environmentColor0Boost;
             public string environmentColor1Boost;
             public List<DifficultySet> _difficultyBeatmapSets = new();
+
+            // ---- v4 info.dat (Permissive BSMG schema; NO underscore prefixes) ----
+            // A real v4 info carries song.title/audio.songFilename/audio.bpm/
+            // difficultyBeatmaps[] instead of the v2/v3 `_difficultyBeatmapSets`
+            // shape. JsonUtility binds what is present, so BOTH shapes can live in
+            // one DTO; NormalizeV4Info (below) converts the v4 fields into the v2/v3
+            // shape so BuildMetaFromInfo only needs the legacy path (a pure-v4 song
+            // never appeared in the song list before this).
+            [Serializable]
+            public sealed class V4Song
+            {
+                public string title;
+                public string subTitle;
+                public string author;
+            }
+            [Serializable]
+            public sealed class V4Audio
+            {
+                public string songFilename;
+                public float bpm;
+            }
+            [Serializable]
+            public sealed class V4DifficultyBeatmap
+            {
+                public string characteristic;        // "Standard"/"OneSaber"/"90Degree"/...
+                public string difficulty;            // "Easy".."ExpertPlus"
+                public string beatmapDataFilename;   // the difficulty .dat
+                public float noteJumpMovementSpeed;
+                public float noteJumpStartBeatOffset;
+                public InfoCustomData4 customData;   // per-difficulty NJS/offset (v2.1-like)
+            }
+            [Serializable]
+            public sealed class InfoCustomData4
+            {
+                public float noteJumpMovementSpeed;
+                public float noteJumpStartBeatOffset;
+            }
+            public V4Song song;
+            public V4Audio audio;
+            public List<V4DifficultyBeatmap> difficultyBeatmaps;
         }
 
         [Serializable]
@@ -92,6 +133,65 @@ namespace QuestSaber
             public float[] _envColorRight;
             public float[] _envColorLeftBoost;
             public float[] _envColorRightBoost;
+        }
+
+        /// <summary>
+        /// Converts a real v4 info.dat (song.title / audio.bpm / difficultyBeatmaps[])
+        /// into the v2/v3 <see cref="InfoJson"/> shape. No-op when the info is already
+        /// v2/v3 (`_difficultyBeatmapSets` present, v4 list absent) - the older shape
+        /// always wins so a dual-shape file cannot mix both.
+        /// </summary>
+        private static void NormalizeV4Info(InfoJson info)
+        {
+            if (info == null || info.difficultyBeatmaps == null || info.difficultyBeatmaps.Count == 0) return;
+            if (info._difficultyBeatmapSets != null && info._difficultyBeatmapSets.Count > 0)
+            {
+                info.difficultyBeatmaps = null;   // legacy shape present: ignore the v4 list
+                return;
+            }
+
+            if (info.song != null && string.IsNullOrEmpty(info._songName))
+            {
+                info._songName = info.song.title ?? "";
+                info._songSubName = info.song.subTitle ?? "";
+                info._songAuthorName = info.song.author ?? "";
+            }
+            if (info._songFilename == "" && info.audio != null)
+                info._songFilename = info.audio.songFilename ?? "";
+            if (info._beatsPerMinute <= 0f && info.audio != null && info.audio.bpm > 0f)
+                info._beatsPerMinute = info.audio.bpm;
+
+            // Group v4 difficultyBeatmaps by characteristic in ENCOUNTER order (the
+            // game shows modes in a stable order; Standard is later preferred by index).
+            var sets = new List<InfoJson.DifficultySet>();
+            var setByName = new Dictionary<string, InfoJson.DifficultySet>(16);
+            foreach (var e in info.difficultyBeatmaps)
+            {
+                if (string.IsNullOrEmpty(e.beatmapDataFilename)) continue;
+                string charName = string.IsNullOrEmpty(e.characteristic) ? "Standard" : e.characteristic;
+                if (!setByName.TryGetValue(charName, out var set))
+                {
+                    set = new InfoJson.DifficultySet { _beatmapCharacteristicName = charName };
+                    setByName[charName] = set;
+                    sets.Add(set);
+                }
+                var d = new InfoJson.DifficultySet.Difficulty
+                {
+                    _difficulty = e.difficulty ?? "",
+                    _beatmapFilename = e.beatmapDataFilename,
+                    _noteJumpMovementSpeed = e.noteJumpMovementSpeed,
+                    _noteJumpStartBeatOffset = e.noteJumpStartBeatOffset,
+                };
+                if (e.customData != null && (e.customData.noteJumpMovementSpeed > 0f || e.customData.noteJumpStartBeatOffset != 0f))
+                    d._customData = new DifficultyCustomData
+                    {
+                        _noteJumpMovementSpeed = e.customData.noteJumpMovementSpeed,
+                        _noteJumpStartBeatOffset = e.customData.noteJumpStartBeatOffset,
+                    };
+                set._difficultyBeatmaps.Add(d);
+            }
+            info._difficultyBeatmapSets = sets;
+            info.difficultyBeatmaps = null;
         }
 
         // ---------- .dat (v2 legacy: long field names) ----------
@@ -384,6 +484,7 @@ namespace QuestSaber
             string json = File.ReadAllText(infoPath);
             var info = FromJson<InfoJson>(json);
             if (info == null) throw new InvalidDataException("info.json/info.dat unreadable");
+            NormalizeV4Info(info);   // real v4 infos are lifted into the v2/v3 shape
 
             string audioName = string.IsNullOrEmpty(info._songFilename) ? "song.ogg" : info._songFilename;
             string audioPath = FindAudioFile(folderPath, audioName);
@@ -482,6 +583,13 @@ namespace QuestSaber
             // (array `[r,g,b]` AND object `{r,g,b}` - ChroMapper writes the latter, e.g.
             // "Radiant"/374e3) and thereby overrides the DTO values.
             ApplyRawEnvColors(meta, rawInfoJson);
+            // Snapshot the info-level scheme so a chart WITHOUT env colors cannot
+            // inherit a previous difficulty's .dat override (see ResetEnvColorsToBase).
+            meta.HasEnvironmentColorsBase = meta.HasEnvironmentColors;
+            meta.EnvColorLeftBase = meta.EnvColorLeft;
+            meta.EnvColorRightBase = meta.EnvColorRight;
+            meta.EnvColorLeftBoostBase = meta.EnvColorLeftBoost;
+            meta.EnvColorRightBoostBase = meta.EnvColorRightBoost;
             return meta;
         }
 
@@ -570,20 +678,63 @@ namespace QuestSaber
             if (meta == null) return new BeatmapChart();
 
             string cacheKey = meta.MapPath;
-            if (!string.IsNullOrEmpty(cacheKey) && ChartCache.TryGetValue(cacheKey, out var cached))
-                return cached;
+            BeatmapChart cachedChart = null;
+            bool cached = !string.IsNullOrEmpty(cacheKey) && ChartCache.TryGetValue(cacheKey, out cachedChart);
+            var chart = cached ? cachedChart : ParseChartCore(meta);
+            _parsingChart = null;   // ApplyChartEnvColors only records during parse
+            // The chart parse MUTATES the song meta (NJS/offset/env colors override from
+            // the difficulty .dat). On a cache hit the parse does not run again, so the
+            // side effects must be re-applied explicitly - otherwise a replay after
+            // another difficulty/song reuse'd stale meta values (first play differed
+            // from every replay before this fix).
+            ApplyChartMetaOverrides(meta, chart);
 
-            var chart = ParseChartCore(meta);
-
-            if (ChartCache.Count >= ChartCacheMax) ChartCache.Clear();
-            if (!string.IsNullOrEmpty(cacheKey)) ChartCache[cacheKey] = chart;
+            if (!cached)
+            {
+                if (ChartCache.Count >= ChartCacheMax) ChartCache.Clear();
+                if (!string.IsNullOrEmpty(cacheKey)) ChartCache[cacheKey] = chart;
+            }
             return chart;
+        }
+
+        /// <summary>
+        /// Applies the chart's meta side effects every time a chart is SELECTED
+        /// (fresh parse OR cache hit): resets NJS/spawn offset to the info-level values
+        /// and the env colors to the info-level scheme, then re-applies the difficulty
+        /// .dat overrides on top. Idempotent, so replays/song switches are stable.
+        /// </summary>
+        private static void ApplyChartMetaOverrides(SongMeta meta, BeatmapChart chart)
+        {
+            if (meta == null || chart == null) return;
+            // Restore info-level NJS/offset for THIS difficulty (NOT via ApplySelectedDifficulty:
+            // that would re-resolve MapPath with the expensive folder scan on every replay).
+            var d = meta.CurrentDifficulty;
+            if (d != null)
+            {
+                meta.NoteJumpMovementSpeed = d.NoteJumpMovementSpeed;
+                meta.NoteJumpStartBeatOffset = d.NoteJumpStartBeatOffset;
+            }
+            meta.ResetEnvColorsToBase();       // restore info-level env colors
+            if (chart.HasJumpOverride)
+            {
+                meta.NoteJumpMovementSpeed = chart.NjsOverride;
+                meta.NoteJumpStartBeatOffset = chart.OffsetOverride;
+            }
+            if (chart.HasEnvOverride)
+            {
+                if (chart.EnvColorLeft.HasValue) meta.EnvColorLeft = chart.EnvColorLeft.Value;
+                if (chart.EnvColorRight.HasValue) meta.EnvColorRight = chart.EnvColorRight.Value;
+                if (chart.EnvColorLeftBoost.HasValue) meta.EnvColorLeftBoost = chart.EnvColorLeftBoost.Value;
+                if (chart.EnvColorRightBoost.HasValue) meta.EnvColorRightBoost = chart.EnvColorRightBoost.Value;
+                meta.HasEnvironmentColors = true;
+            }
         }
 
         /// <summary>Actual parsing without cache (v2/v3/v4 into uniform v2 models).</summary>
         private static BeatmapChart ParseChartCore(SongMeta meta)
         {
             var chart = new BeatmapChart();
+            _parsingChart = chart;   // ApplyChartEnvColors records the parsed env colors
 
             string mapJson;
             try
@@ -615,8 +766,16 @@ namespace QuestSaber
                 var parsed = FromJson<ChartJsonV2>(mapJson);
                 if (parsed == null) return chart;
 
-                chart._notes = parsed._notes ?? new List<NoteModel>();
-                chart._obstacles = parsed._obstacles ?? new List<ObstacleModel>();
+                // Noodle data FIRST attaches index-aligned to the ORIGINAL DTO list order
+                // (v2: model == DTO); the fake filter runs afterwards and drops decoy
+                // notes/walls from the model lists WITHOUT breaking the alignment that
+                // already happened.
+                var v2Notes = parsed._notes ?? new List<NoteModel>();
+                var v2Walls = parsed._obstacles ?? new List<ObstacleModel>();
+                AttachNoodle(v2Notes, noodle.Notes);
+                AttachNoodle(v2Walls, noodle.Obstacles);
+                chart._notes = FilterFakeNotes(v2Notes);
+                chart._obstacles = FilterFakeObstacles(v2Walls);
 
                 // Read arcs/chains (v2.1). Both are spawned/scored; the v2.1 chains additionally
                 // need the same head-link pass as v3/v4, otherwise GameManager.Spawn skips them
@@ -626,14 +785,16 @@ namespace QuestSaber
                 LinkChainHeadNotes(chart);
 
                 // Some maps carry NJS/spawn offset at the beginning of the difficulty .dat
-                // (instead of in the info): this overrides the info values.
+                // (instead of in the info): this overrides the info values. The override is
+                // stored ON THE CHART so <see cref="ApplyChartMetaOverrides"/> can re-apply
+                // it after a cache hit (the mutation of `meta` alone does not survive replays).
                 if (parsed._customData != null && parsed._customData._noteJumpMovementSpeed > 0f)
                 {
-                    meta.NoteJumpMovementSpeed = parsed._customData._noteJumpMovementSpeed;
-                    meta.NoteJumpStartBeatOffset = parsed._customData._noteJumpStartBeatOffset;
+                    chart.HasJumpOverride = true;
+                    chart.NjsOverride = parsed._customData._noteJumpMovementSpeed;
+                    chart.OffsetOverride = parsed._customData._noteJumpStartBeatOffset;
                 }
                 ApplyChartEnvColors(meta, parsed._customData);
-
                 // BPM progression (v2: _BPMChanges): determines the exact beat->time conversion
                 if (parsed._BPMChanges != null && parsed._BPMChanges.Count > 0)
                 {
@@ -642,9 +803,8 @@ namespace QuestSaber
                         .Select(c => new BeatBpmPoint { Beat = c._time, Bpm = c._BPM })
                         .ToList();
                 }
-                // Put Noodle data onto the models index-aligned (v2: model == DTO).
-                AttachNoodle(parsed._notes, noodle.Notes);
-                AttachNoodle(parsed._obstacles, noodle.Obstacles);
+                // Noodle data for notes/walls is already attached BEFORE the fake filter
+                // (index alignment). Only sliders/chains attach here.
                 AttachNoodle(chart.Sliders, noodle.Sliders);
                 AttachNoodle(chart.Chains, noodle.BurstSliders);
 
@@ -752,8 +912,8 @@ namespace QuestSaber
                     });
                 }
             }
-            notes.Sort((a, b) => a._time.CompareTo(b._time));
-            chart._notes = notes;
+                notes.Sort((a, b) => a._time.CompareTo(b._time));
+                chart._notes = FilterFakeNotes(notes);
 
             var walls = new List<ObstacleModel>();
             if (obstacles != null)
@@ -775,15 +935,56 @@ namespace QuestSaber
                     });
                 }
             }
-            chart._obstacles = walls;
+            chart._obstacles = FilterFakeObstacles(walls);
 
-            // NJS can (as with v2) also be at the beginning of the difficulty .dat
+            // NJS can (as with v2) also be at the beginning of the difficulty .dat.
+            // Stored ON THE CHART so ApplyChartMetaOverrides re-applies after a cache hit.
             if (customData != null && customData._noteJumpMovementSpeed > 0f)
             {
-                meta.NoteJumpMovementSpeed = customData._noteJumpMovementSpeed;
-                meta.NoteJumpStartBeatOffset = customData._noteJumpStartBeatOffset;
+                chart.HasJumpOverride = true;
+                chart.NjsOverride = customData._noteJumpMovementSpeed;
+                chart.OffsetOverride = customData._noteJumpStartBeatOffset;
             }
             ApplyChartEnvColors(meta, customData);
+        }
+
+        /// <summary>
+        /// Removes Noodle "fake" objects (customData `"fake": true`, ChroMapper "decoy"
+        /// notes) from the REAL lists. ArcViewer filters them at spawn time; without
+        /// the filter they would spawn AND score as real notes here.
+        /// </summary>
+        private static List<NoteModel> FilterFakeNotes(List<NoteModel> notes)
+        {
+            if (notes == null || notes.Count == 0) return notes;
+            bool any = false;
+            foreach (var n in notes)
+            {
+                if (n.Noodle != null && n.Noodle.Fake) { any = true; break; }
+            }
+            if (!any) return notes;               // fast path: no fakes at all
+            var result = new List<NoteModel>(notes.Count);
+            foreach (var n in notes)
+            {
+                if (n.Noodle == null || !n.Noodle.Fake) result.Add(n);
+            }
+            return result;
+        }
+
+        private static List<ObstacleModel> FilterFakeObstacles(List<ObstacleModel> walls)
+        {
+            if (walls == null || walls.Count == 0) return walls;
+            bool any = false;
+            foreach (var w in walls)
+            {
+                if (w.Noodle != null && w.Noodle.Fake) { any = true; break; }
+            }
+            if (!any) return walls;
+            var result = new List<ObstacleModel>(walls.Count);
+            foreach (var w in walls)
+            {
+                if (w.Noodle == null || !w.Noodle.Fake) result.Add(w);
+            }
+            return result;
         }
 
         /// <summary>
@@ -1080,15 +1281,34 @@ namespace QuestSaber
             if (TryHex(info.environmentColor1Boost, out var hb1)) { meta.EnvColorRightBoost = hb1; meta.HasEnvironmentColors = true; }
         }
 
-        /// <summary>Map environment colors from the difficulty _customData (override the info).</summary>
+        /// <summary>Stores the difficulty-_customData env colors ON THE CHART (the chart
+        /// cache re-applies them after cache hits, see ApplyChartMetaOverrides), then
+        /// applies them to the meta as before.</summary>
         private static void ApplyChartEnvColors(SongMeta meta, ChartCustomData cd)
         {
-            if (meta == null || cd == null) return;
-            if (TryColor(cd._envColorLeft, out var cl)) { meta.EnvColorLeft = cl; meta.HasEnvironmentColors = true; }
-            if (TryColor(cd._envColorRight, out var cr)) { meta.EnvColorRight = cr; meta.HasEnvironmentColors = true; }
-            if (TryColor(cd._envColorLeftBoost, out var lb)) { meta.EnvColorLeftBoost = lb; meta.HasEnvironmentColors = true; }
-            if (TryColor(cd._envColorRightBoost, out var rb)) { meta.EnvColorRightBoost = rb; meta.HasEnvironmentColors = true; }
+            if (cd == null) return;
+            var chart = _parsingChart;
+            if (chart != null)
+            {
+                if (TryColor(cd._envColorLeft, out var cl)) chart.EnvColorLeft = cl;
+                if (TryColor(cd._envColorRight, out var cr)) chart.EnvColorRight = cr;
+                if (TryColor(cd._envColorLeftBoost, out var lb)) chart.EnvColorLeftBoost = lb;
+                if (TryColor(cd._envColorRightBoost, out var rb)) chart.EnvColorRightBoost = rb;
+                chart.HasEnvOverride = chart.EnvColorLeft.HasValue || chart.EnvColorRight.HasValue
+                                     || chart.EnvColorLeftBoost.HasValue || chart.EnvColorRightBoost.HasValue;
+            }
+            if (TryColor(cd._envColorLeft, out var l)) { meta.EnvColorLeft = l; meta.HasEnvironmentColors = true; }
+            if (TryColor(cd._envColorRight, out var r)) { meta.EnvColorRight = r; meta.HasEnvironmentColors = true; }
+            if (TryColor(cd._envColorLeftBoost, out var lo)) { meta.EnvColorLeftBoost = lo; meta.HasEnvironmentColors = true; }
+            if (TryColor(cd._envColorRightBoost, out var ro)) { meta.EnvColorRightBoost = ro; meta.HasEnvironmentColors = true; }
         }
+
+        /// <summary>The chart currently being parsed (ApplyChartEnvColors records the
+        /// parsed environment colors onto it so cache hits can re-apply them).
+        /// Set by ParseChartCore, cleared again by ParseChart after the parse.</summary>
+        private static BeatmapChart _parsingChart;
+
+        /// <summary>AppliedChartEnvColors records parsed colors onto it (set by the cache-miss path).</summary>
 
         private static List<BeatBpmPoint> ToBpmEvents(List<V3BpmEvent> events)
         {
@@ -1110,7 +1330,10 @@ namespace QuestSaber
             {
                 foreach (var p in events)
                 {
-                    if (p.Bpm > 0f && p.Beat > 0f) pts.Add(p);
+                    // Beat >= 0: mappers legitimately place a BPM change exactly at
+                    // beat 0; dropping it played the WHOLE map at the info BPM and
+                    // desynced every note (constant MISS). Negative beats do not exist.
+                    if (p.Bpm > 0f && p.Beat >= 0f) pts.Add(p);
                 }
             }
             pts.Sort((a, b) => a.Beat.CompareTo(b.Beat));

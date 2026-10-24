@@ -22,7 +22,13 @@ namespace QuestSaber.Environment
             {
                 Transform ring = rings[i];
                 float ringPosition = firstRingPos + (step * i);
-                ring.localPosition = GetTargetPosition(ring, ringPosition);
+                var pos = GetTargetPosition(ring, ringPosition);
+                // Change-guard: the zoom event fires 1x per frame in the animated mode,
+                // even when the rings already sit at the target - rewriting localPosition
+                // without change marks every ring transform dirty for nothing.
+                Vector3 current = ring.localPosition;
+                if ((current - pos).sqrMagnitude < 1e-8f) continue;
+                ring.localPosition = pos;
             }
         }
 

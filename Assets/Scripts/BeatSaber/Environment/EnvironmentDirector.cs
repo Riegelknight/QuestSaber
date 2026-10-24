@@ -253,10 +253,23 @@ namespace QuestSaber.Environment
             if (!isActiveAndEnabled) return;   // No coroutine on an inactive object
             if (_loadedEnvironment == _desiredEnvironment) return;
             if (_loadingEnvironment == _desiredEnvironment) return;
-            if (_loadRoutine != null) return;
+            if (_loadRoutine != null)
+            {
+                // A load is already running for ANOTHER environment. Do NOT drop the
+                // request: park it so the running routine's "changed while loading"
+                // path (or TryStartPendingLoad after it finishes) picks it up. The
+                // previous version silently ignored the wish and the OLD environment
+                // could stick until the next unrelated SetEnvironment call.
+                _pendingEnvironment = _desiredEnvironment;
+                return;
+            }
             _loadingEnvironment = _desiredEnvironment;
             _loadRoutine = StartCoroutine(SwitchEnvironmentRoutine(_desiredEnvironment));
         }
+
+        /// <summary>Request that arrived while another load was still running (see
+        /// <see cref="SetEnvironment"/>). Consumed by the switch routine.</summary>
+        private string _pendingEnvironment;
 
         public void AttachToRoom(Transform roomRoot)
         {
@@ -630,6 +643,19 @@ namespace QuestSaber.Environment
                 }
                 SceneManager.UnloadSceneAsync(scene);
             }
+            else
+            {
+                // The scene handle exists but nothing loaded (e.g. not in the build
+                // settings). Marking it "loaded" anyway would pin an EMPTY environment:
+                // every later SetEnvironment for that name early-returned and the stage
+                // never came. Leave the slot unset so a retry stays possible.
+                Debug.LogWarning($"[QuestSaber] Environment '{environmentName}' did NOT load " +
+                                 "(missing from the build settings?) - stage stays unlit until a retry.");
+                _loadingEnvironment = null;
+                _loadRoutine = null;
+                TryStartPendingLoad();
+                yield break;
+            }
 
             _loadedEnvironment = environmentName;
             if (_root != null) _root.gameObject.SetActive(Mode != BackgroundMode.Passthrough);
@@ -643,16 +669,24 @@ namespace QuestSaber.Environment
 
         /// <summary>Starts the currently desired environment load operation, if allowed.
         /// Also called after a DISCARDED (outdated) load operation - there it pulls in
-        /// the later requested name that SetEnvironment had only noted.</summary>
+        /// the later requested name that SetEnvironment had only noted. A request that
+        /// arrived WHILE another load was running sits in <see cref="_pendingEnvironment"/>
+        /// and has priority over the stale desired value.</summary>
         private void TryStartPendingLoad()
         {
             if (Mode == BackgroundMode.Passthrough) return;
             if (!isActiveAndEnabled) return;   // No coroutine on an inactive object
-            if (_loadedEnvironment == _desiredEnvironment) return;
-            if (_loadingEnvironment == _desiredEnvironment) return;
             if (_loadRoutine != null) return;
-            _loadingEnvironment = _desiredEnvironment;
-            _loadRoutine = StartCoroutine(SwitchEnvironmentRoutine(_desiredEnvironment));
+
+            // Prefer the parked request (it is the NEWEST wish), else the current desired.
+            string target = _pendingEnvironment;
+            _pendingEnvironment = null;
+            if (string.IsNullOrEmpty(target)) target = _desiredEnvironment;
+
+            if (string.IsNullOrEmpty(target) || _loadedEnvironment == target) return;
+            if (_loadingEnvironment == target) return;
+            _loadingEnvironment = target;
+            _loadRoutine = StartCoroutine(SwitchEnvironmentRoutine(target));
         }
 
         private void LogHierarchyOrphans()

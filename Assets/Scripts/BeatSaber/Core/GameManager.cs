@@ -1133,7 +1133,6 @@ namespace QuestSaber
 
             // Lightshow clock + (only "animated" mode) ring/laser animation.
             if (_environment != null) _environment.Tick(ScoreTime, 0f);
-
             if (Phase == GamePhase.Playing && _menuSide == 0)
                 GeometricHitUpdate();
 
