@@ -979,7 +979,7 @@ namespace QuestSaber
         }
 
         /// <summary>
-        /// Change difficulty (standard characteristic only; special modes are never loaded).
+        /// Change difficulty within the currently selected mode (arrows cycle).
         /// The choice is persisted globally and applied when the menu closes.
         /// </summary>
         private void ChangeDifficulty()
