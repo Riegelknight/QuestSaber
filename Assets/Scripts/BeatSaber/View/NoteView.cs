@@ -84,19 +84,11 @@ namespace QuestSaber
         {
             if (_assetsLoaded) return;
             _assetsLoaded = true;
-            // Note body ARCVIEWER LOOK (was BeatSaberClone flat Unlit): PBR cube body with
-            // the ArcViewer reflection cubemap - the cube is dark/plastic WITHOUT a light
-            // and picks up colored highlights from the environment/lasers (metallic +
-            // smoothness + cubemap strength, like ArcViewer's note/bomb shader). The sliced
-            // pieces inherit the same material, so cut faces keep the look. The arrows stay
-            // the reference emission graphs (that is the vanilla BS glow).
-            _redBody = BuildArcViewerBodyMaterial(
-                new Color(0.7843f, 0.0784f, 0.0784f), "NoteBodyRed");
-            _blueBody = BuildArcViewerBodyMaterial(
-                new Color(0.1569f, 0.5569f, 0.8235f), "NoteBodyBlue");
-            // Fallbacks: the reference flat graphs, if the PBR path is unavailable.
-            if (_redBody == null) _redBody = BuildGraphMaterial("QuestSaberDemo/Shaders/RedUnlit");
-            if (_blueBody == null) _blueBody = BuildGraphMaterial("QuestSaberDemo/Shaders/BlueUnlit");
+            // Note body: reference flat Unlit graphs (red/blue) - the PBR/cubemap attempt
+            // BUILT DARK DINGY cubes on device (user feedback apk4: "Noten sind hässlich").
+            // The reference look wins; the arrows carry the color glow (emission graphs).
+            _redBody = BuildGraphMaterial("QuestSaberDemo/Shaders/RedUnlit");
+            _blueBody = BuildGraphMaterial("QuestSaberDemo/Shaders/BlueUnlit");
             // Mine (bomb): model + material from the reference viewer ArcViewer
             // (Models/Bomb.obj + Materials/Bomb.mat, NoteShader/Cubemap). Fallback BlackMat.
             _bombBody = Resources.Load<Material>("QuestSaberDemo/Materials/Bomb");
@@ -212,38 +204,6 @@ namespace QuestSaber
                 return null;
             }
             var mat = new Material(shader);
-            mat.enableInstancing = true;
-            return mat;
-        }
-
-        /// <summary>
-        /// ArcViewer vanilla note LOOK (user request: dark without light, laser/saber
-        /// reflections, metallic + smoothness, cubemap). Uses the ArcViewer BombShader
-        /// graph (same shader as Resources/Bomb.mat - proven working in the project,
-        /// samples `_Cubemap` + `_CubemapStrength`) with the note colors instead of the
-        /// bomb's gray. Fallback chain: Bomb.mat's shader -> URP/Lit -> Red/BlueUnlit graph.
-        /// </summary>
-        private static Material BuildArcViewerBodyMaterial(Color baseColor, string name)
-        {
-            Shader shader = null;
-            var bombSample = Resources.Load<Material>("QuestSaberDemo/Materials/Bomb");
-            if (bombSample != null) shader = bombSample.shader;
-            if (shader == null) shader = Shader.Find("Universal Render Pipeline/Lit");
-            if (shader == null) return null;
-
-            var mat = new Material(shader) { name = name };
-            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColor);
-            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColor);
-            if (mat.HasProperty("_Base_Color")) mat.SetColor("_Base_Color", baseColor);
-            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.6f);
-            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.65f);
-            if (mat.HasProperty("_CubemapStrength")) mat.SetFloat("_CubemapStrength", 6f);
-            if (mat.HasProperty("_CubemapBlur")) mat.SetFloat("_CubemapBlur", 1.2f);
-            var cube = Resources.Load<Cubemap>("QuestSaberDemo/Textures/notecubemap");
-            if (cube == null) cube = Resources.Load("QuestSaberDemo/Textures/notecubemap") as Cubemap;
-            if (cube != null && mat.HasProperty("_Cubemap")) mat.SetTexture("_Cubemap", cube);
-            else if (cube == null) Debug.LogWarning("[QuestSaber] ArcViewer note cubemap not found " +
-                                        "(QuestSaberDemo/Textures/notecubemap)");
             mat.enableInstancing = true;
             return mat;
         }

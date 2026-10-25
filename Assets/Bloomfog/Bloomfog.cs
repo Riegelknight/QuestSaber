@@ -243,8 +243,11 @@ public class Bloomfog : ScriptableRendererFeature
 
             EnsureMaterials(passCount);
 
-            // Level 0 (output) is persistent.
-            var outputDesc = new RenderTextureDescriptor(width, height, RenderTextureFormat.DefaultHDR, 0)
+            // Level 0 (output) is persistent. DEPTH = 24 here as well: Unity 6's RenderGraph
+            // rejects depth-less surfaces as "fake/uninitialized" when the camera path
+            // touches them (device log proof) and depth on a blit target costs almost
+            // nothing at these sizes while keeping the pipeline out of the edge case.
+            var outputDesc = new RenderTextureDescriptor(width, height, RenderTextureFormat.DefaultHDR, 24)
             {
                 msaaSamples = 1,
                 useMipMap = false,

@@ -577,9 +577,15 @@ namespace QuestSaber.Environment
             if (_captureTexture == null && _camera != null)
             {
                 // Size like ArcViewer: reference height x aspect ratio of the main camera.
+                // DEPTH-BUFFER 24 REQUIRED: Unity 6's RenderGraph rejects camera rendering
+                // into a depth-less Render Texture ("output Render Texture must have a
+                // depth buffer" / "Fake or uninitialized surface" - seen on device in the
+                // debug log from the FIRST frame). With depth=0 the whole bloomfog pass
+                // aborted every frame -> _BloomfogTex never updated -> no glow, no laser
+                // reflection, the stage stayed in its static base look.
                 int refHeight = new[] { 256, 512, 1024, 2048, 4096 }[Mathf.Clamp(BloomfogQuality, 0, 4)];
                 int width = Mathf.Max(16, Mathf.RoundToInt(refHeight * _camera.aspect));
-                _captureTexture = new RenderTexture(width, refHeight, 0, RenderTextureFormat.DefaultHDR)
+                _captureTexture = new RenderTexture(width, refHeight, 24, RenderTextureFormat.DefaultHDR)
                 {
                     name = "BloomfogCapture",
                     useMipMap = false,
