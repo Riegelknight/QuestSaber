@@ -5,6 +5,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
+using DebugLogFile = QuestSaber.DebugLogFile;
 
 namespace QuestSaber.Environment
 {
@@ -69,6 +70,8 @@ namespace QuestSaber.Environment
         // only on change (no unnecessary SetGlobal calls per frame).
         private float _roomScaleGlobals = 1f;
         private float _roomYGlobals;
+        /// <summary>Next room-sync diagnostic log time (see LateUpdate).</summary>
+        private float _nextRoomSyncLog;
 
         // Layers that the reflection probe captures: structure (0) + lasers (10) + glow (11).
         // Notes/walls/HUD deliberately NOT (static stage -> stable, no flicker).
@@ -154,6 +157,33 @@ namespace QuestSaber.Environment
         {
             if (_root == null) return;
             Vector3 pos = _root.position;
+
+            // ROOM-SYNC DIAGNOSTIC: proves (or disproves) on device whether the stage
+            // really carries the room yaw. The stage hangs under the room root
+            // (AttachToRoom), so BOTH angles must always match - a mismatch here is a
+            // hard data point for "background does not rotate correctly".
+            // Mismatched poses are logged at most every 5 s; matching poses every 20 s
+            // so the log carries the PROOF that they referenced.
+            float roomYaw = _root.parent != null ? _root.parent.eulerAngles.y : 0f;
+            float stageYaw = _root.eulerAngles.y;
+            float yawDiff = Mathf.Abs(Mathf.DeltaAngle(stageYaw, roomYaw));
+            float now = Time.realtimeSinceStartup;
+            if (now >= _nextRoomSyncLog)
+            {
+                if (yawDiff > 0.5f)
+                {
+                    _nextRoomSyncLog = now + 5f;
+                    Debug.LogWarning($"[Environment] ROOM-SYNC MISMATCH: stageYaw={stageYaw:0.0} " +
+                                     $"roomYaw={roomYaw:0.0} diff={yawDiff:0.0} - background does " +
+                                     "NOT follow the room orientation!");
+                }
+                else
+                {
+                    _nextRoomSyncLog = now + 20f;
+                    DebugLogFile.Mark($"env room-sync ok: stageYaw={stageYaw:0.0} (= roomYaw), " +
+                                      $"scale={_root.lossyScale.x:0.00}");
+                }
+            }
 
             // ROOM-local fog metric: factor AND floor height of the room (fog band/-attenuation
             // grow/shrink with the stage; at scale 1 and room Y 0 = authored
