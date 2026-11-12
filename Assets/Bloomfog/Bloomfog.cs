@@ -51,6 +51,18 @@ public class Bloomfog : ScriptableRendererFeature
     // is NOT touched by the feature (otherwise its FOV would be overwritten).
     public static Camera CaptureCamera;
 
+    // ---- output texture ----
+    /// <summary>
+    /// The persistent blurred capture (level 0). Published to the shaders as a global
+    /// texture by <c>EnvironmentDirector</c> from the MAIN THREAD, right before the main
+    /// camera renders. Reason: `SetGlobalTextureAfterPass` only writes the global on the
+    /// render thread's command buffer and never reached the scene materials (verified with
+    /// the editor VisualProbe: fog output avg=114, yet `_BloomfogTex` stayed black).
+    /// </summary>
+    public static Texture OutputTexture => _outputTexture;
+
+    private static Texture _outputTexture;
+
     private BloomFogPass bloomFogPass;
 
 
@@ -163,6 +175,7 @@ public class Bloomfog : ScriptableRendererFeature
 
             _outputHandle?.Release();
             _outputHandle = null;
+            _outputTexture = null;
         }
 
 
@@ -243,17 +256,23 @@ public class Bloomfog : ScriptableRendererFeature
 
             EnsureMaterials(passCount);
 
-            // Level 0 (output) is persistent. DEPTH = 24 here as well: Unity 6's RenderGraph
-            // rejects depth-less surfaces as "fake/uninitialized" when the camera path
-            // touches them (device log proof) and depth on a blit target costs almost
-            // nothing at these sizes while keeping the pipeline out of the edge case.
-            var outputDesc = new RenderTextureDescriptor(width, height, RenderTextureFormat.DefaultHDR, 24)
+            // Level 0 (output) is persistent and a PURE COLOR target: URP's
+            // ReAllocateHandleIfNeeded asserts that exactly ONE of graphicsFormat /
+            // depthStencilFormat is None ("descriptor.graphicsFormat == None ^
+            // descriptor.depthStencilFormat == None"). A descriptor with color AND depth
+            // therefore throws an AssertionException inside the render graph, the graph is
+            // reset and NOTHING executes: the capture stays black, _BloomfogTex is never
+            // published -> no glow, no reflections, stage stays in its static look.
+            // (The DEPTH requirement applies to the CAPTURE CAMERA's target texture, not to
+            // this blit target - see EnvironmentDirector.SetBloomfogActive.)
+            var outputDesc = new RenderTextureDescriptor(width, height, RenderTextureFormat.DefaultHDR, 0)
             {
                 msaaSamples = 1,
                 useMipMap = false,
                 autoGenerateMips = false
             };
             RenderingUtils.ReAllocateHandleIfNeeded(ref _outputHandle, outputDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "BloomfogOutput");
+            _outputTexture = _outputHandle.rt;
             TextureHandle output = renderGraph.ImportTexture(_outputHandle);
             _tempHandles[0] = output;
 
@@ -297,6 +316,11 @@ public class Bloomfog : ScriptableRendererFeature
                     builder.UseTexture(_tempHandles[i], AccessFlags.ReadWrite);
                 builder.UseTexture(output, AccessFlags.Write);
 
+                // NOTE: this only writes the global on the render thread's command buffer and
+                // did NOT reach the scene materials on device/editor (proven: fog output had
+                // content, _BloomfogTex stayed black). The real publish happens from the main
+                // thread in EnvironmentDirector.PublishBloomfogTexture (LateUpdate). Kept as a
+                // harmless second path for other users of the feature.
                 if (!string.IsNullOrEmpty(settings.outputTextureName))
                     builder.SetGlobalTextureAfterPass(output, Shader.PropertyToID(settings.outputTextureName));
 

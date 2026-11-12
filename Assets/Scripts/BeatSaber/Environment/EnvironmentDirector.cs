@@ -56,6 +56,8 @@ namespace QuestSaber.Environment
         private Camera _camera;
         private Camera _captureCamera;
         private RenderTexture _captureTexture;
+        /// <summary>Fog texture currently published as the global `_BloomfogTex`.</summary>
+        private Texture _publishedFogTexture;
         private ReflectionProbe _reflectionProbe;
 
         // The probe hangs on the room root and re-renders when its pose/scale
@@ -99,6 +101,14 @@ namespace QuestSaber.Environment
             // ArcViewer look); LateUpdate keeps it up to date from the first frame.
             Shader.SetGlobalFloat("_RoomScale", 1f);
             Shader.SetGlobalVector("_RoomAnchorPos", Vector3.zero);
+
+            // ArcViewer/Beat Saber base rule: WITHOUT a light source the stage has NO colour
+            // of its own - only the lasers, the bloomfog and the notes emit. The environment
+            // scenes are loaded ADDITIVELY, so their own RenderSettings never apply; the
+            // active scene's skybox ambient (gray ~0.21) did, and every platform material
+            // multiplies it by _AmbientStrength = 0.2 - that was the "stage is still visible
+            // although the lights are off" report. Forced to flat black once here.
+            ForceBlackAmbient();
 
             EnsurePostFx();
             EnsureReflectionProbe(); // Beat Saber look: baked reflection probes (dump)
@@ -201,7 +211,10 @@ namespace QuestSaber.Environment
             // Capture VP only when the capture is active (otherwise the last
             // matrix would have remained; on shutdown SetBloomfogActive sets black).
             if (_captureCamera != null && _captureCamera.enabled)
+            {
                 UpdateCaptureMatrix();
+                PublishBloomfogTexture();
+            }
 
             TrackReflectionProbe();
         }
@@ -465,6 +478,28 @@ namespace QuestSaber.Environment
         }
 
         // ==================================================================
+        // Ambient
+        // ==================================================================
+        /// <summary>
+        /// Forces the global ambient probe to flat black. The ArcViewer platform shaders add
+        /// `unity_AmbientSky/Equator/Ground * _AmbientStrength` as their "own colour"; with the
+        /// skybox ambient of the active scene that made the stage glow gray even with the
+        /// lightshow off. Called on startup and after every environment load (cheap, once per
+        /// song) so a scene load can never re-introduce ambient.
+        /// </summary>
+        private static void ForceBlackAmbient()
+        {
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = Color.black;
+            RenderSettings.ambientSkyColor = Color.black;
+            RenderSettings.ambientEquatorColor = Color.black;
+            RenderSettings.ambientGroundColor = Color.black;
+            RenderSettings.ambientIntensity = 0f;
+            // Recomputes the SH ambient probe that the shaders read (unity_Ambient*).
+            DynamicGI.UpdateEnvironment();
+        }
+
+        // ==================================================================
         // Bloomfog capture camera
         // ==================================================================
         private void EnsureCaptureCamera()
@@ -487,7 +522,10 @@ namespace QuestSaber.Environment
             // ArcViewer 1:1: the capture photographs ONLY the glow layer (the large
             // soft laser glow quads). Without a mask the ENTIRE scene (notes,
             // walls, structure) ended up in the fog texture - cost without benefit and wrong look.
-            _captureCamera.cullingMask = 1 << LightGlowLayer;
+            // GLOW (11) + SABERS (8). The sabers belong in the reflection: in Beat Saber
+            // the floor lights up under the blades. Notes (7) and walls (9) stay out -
+            // they would smear a solid block of colour into the fog and hide the lasers.
+            _captureCamera.cullingMask = (1 << LightGlowLayer) | (1 << GameConfig.SaberLayer);
 
             var data = _captureCamera.GetUniversalAdditionalCameraData();
             if (data != null)
@@ -561,11 +599,26 @@ namespace QuestSaber.Environment
             }
         }
 
+        /// <summary>
+        /// Publishes the blurred capture as the global `_BloomfogTex` that every ArcViewer
+        /// platform/laser shader samples. Called from LateUpdate = after the capture camera
+        /// has rendered this frame and BEFORE the main camera renders, and only when the
+        /// texture actually changed (one SetGlobal call per change, none per frame).
+        /// </summary>
+        private void PublishBloomfogTexture()
+        {
+            var tex = Bloomfog.OutputTexture;
+            if (tex == null || ReferenceEquals(tex, _publishedFogTexture)) return;
+            _publishedFogTexture = tex;
+            Shader.SetGlobalTexture("_BloomfogTex", tex);
+        }
+
         private void SetBloomfogActive(bool on)
         {
             if (!on)
             {
                 Bloomfog.CaptureCamera = null;
+                _publishedFogTexture = null;
                 if (_captureCamera != null) _captureCamera.enabled = false;
                 // Set the shader neutral immediately (otherwise the last fog texture would remain).
                 Shader.SetGlobalTexture("_BloomfogTex", Texture2D.blackTexture);
@@ -695,6 +748,8 @@ namespace QuestSaber.Environment
 
             _loadedEnvironment = environmentName;
             if (_root != null) _root.gameObject.SetActive(Mode != BackgroundMode.Passthrough);
+            // A freshly loaded stage must never come back with ambient light (see Awake).
+            ForceBlackAmbient();
             LogHierarchyOrphans();
             EnvironmentLightManager.UpdateLightParameters();
             RefreshReflectionProbe();
