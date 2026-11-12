@@ -46,6 +46,9 @@ namespace QuestSaber
 
             _current.ApplySelectedDifficulty();
             _chart = BeatmapParser.ParseChart(_current);
+            // Cache the best score for THIS song/mode/difficulty once per song (see
+            // TrySaveBestImmediately): the per-hit path must not scan the score table.
+            _runBest = _player != null ? _player.GetBest(_current.BestKey) : 0;
             // Exact beat->time conversion (BPM curve of the map; without events = info BPM)
             _toSeconds = BeatmapParser.BuildBeatToSeconds(
                 _chart.BpmEvents, _current != null ? _current.BeatsPerMinute : 120f);
@@ -299,6 +302,9 @@ namespace QuestSaber
 
         private float _roomScale = 1f;
 
+        /// <summary>Upper bound of notes spawned in a single frame (see GameplayUpdate).</summary>
+        private const int MaxSpawnsPerFrame = 32;
+
         /// <summary>
         /// Applies the ONE room scaling to all game objects: room root (notes,
         /// walls, scoreboard, score texts) + lightsabers + saber labels.
@@ -352,13 +358,20 @@ namespace QuestSaber
 
             // Spawn according to the VISUAL clock (the notes should appear at the correct display
             // time); the lead time is orders of magnitude larger than the offset.
-            while (_noteCursor < _noteSchedule.Count && _noteSchedule[_noteCursor].spawn <= visualTime)
+            // Per-frame cap: after a hitch (or a long menu pause on the score clock) the
+            // cursor can be far behind. Spawning the whole backlog in ONE frame would stall
+            // again (each note also triggers its spawn particles). The cap spreads it over
+            // the following frames - a few ms later at most, never a visible gap.
+            int spawnedThisFrame = 0;
+            while (_noteCursor < _noteSchedule.Count && _noteSchedule[_noteCursor].spawn <= visualTime
+                   && spawnedThisFrame < MaxSpawnsPerFrame)
             {
                 SpawnNote(_noteSchedule[_noteCursor].note,
                     _noteSchedule[_noteCursor].startYRel,
                     _noteSchedule[_noteCursor].flipStartX,
                     _noteSchedule[_noteCursor].flipYHeight);
                 _noteCursor++;
+                spawnedThisFrame++;
             }
 
             while (_wallCursor < _wallSchedule.Count && _wallSchedule[_wallCursor].spawn <= visualTime)

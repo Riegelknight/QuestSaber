@@ -137,6 +137,7 @@ namespace QuestSaber
         private void UpdateChainHits()
         {
             if (_activeChains.Count == 0) return;
+            bool awarded = false;
             for (int c = 0; c < _activeChains.Count; c++)
             {
                 var chain = _activeChains[c];
@@ -168,19 +169,27 @@ namespace QuestSaber
                     else planeNormal.Normalize();
                     chain.SliceLink(i, linkBox.center, planeNormal, own.CrossSectionMaterial, _roomScale);
                     AwardChainLink(lt.position);
+                    awarded = true;
                 }
+            }
+            // HUD + best-score handling ONCE per frame instead of once per link. A single
+            // chain can score 20+ links in one frame; each of those used to rebuild the HUD
+            // text and scan the score table.
+            if (awarded)
+            {
+                UpdateHud();
+                TrySaveBestImmediately();
             }
         }
 
         /// <summary>Awards the fixed chain link score (20 x multiplier) and counts it
-        /// like a note toward the combo/multiplier progress.</summary>
+        /// like a note toward the combo/multiplier progress. HUD/save are batched by the
+        /// caller (<see cref="UpdateChainHits"/>) - once per frame, not per link.</summary>
         private void AwardChainLink(Vector3 worldPosition)
         {
             int baseScore = Mathf.RoundToInt(GameConfig.ChainLinkScore);
             int multiplier = AdvanceCombo();
             _score += (long)baseScore * multiplier;
-            UpdateHud();
-            TrySaveBestImmediately();
             ShowSliceScore(worldPosition, baseScore);
         }
 

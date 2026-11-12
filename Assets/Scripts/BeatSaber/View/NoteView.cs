@@ -38,6 +38,8 @@ namespace QuestSaber
         private MeshFilter _bodyFilter;
         private Transform _dot;
         private bool _moving;
+        /// <summary>True once the constant target rotation was written for this spawn.</summary>
+        private bool _rotationApplied;
         private float _njs;              // map tempo (base units/s, from the song data)
         private float _reactionTime;     // seconds until half the jump distance
         private float _halfJumpDistance; // meters (base units)
@@ -60,6 +62,16 @@ namespace QuestSaber
         private static Material _dotMaterial;
         private static Mesh _dotMesh;
         private static bool _assetsLoaded;
+
+        // ---- Slice budget (perf guard) --------------------------------------
+        // EzySlice builds TWO new meshes + TWO GameObjects per cut, synchronously on the
+        // main thread (that is the single most expensive thing a hit does). At high note
+        // density (streams, 8+ notes/s) it alone can push a frame over budget on Quest.
+        // Gameplay (score, haptics, sparks) ALWAYS happens - only the visual split is
+        // capped per frame, so the picture degrades instead of the frame rate.
+        private static int _sliceFrame = -1;
+        private static int _sliceCountThisFrame;
+        private const int MaxVisualSlicesPerFrame = 6;
 
         /// <summary>
         /// Arrow contact point (local): upper half of the note, flush with the front face
@@ -350,6 +362,7 @@ namespace QuestSaber
                 _startY + GameConfig.FieldHeightOffsetMeters, position.z);
             // chart-faithful orientation: the arrow direction is fixed from the first frame.
             transform.localRotation = _targetRotation;
+            _rotationApplied = true;
             gameObject.SetActive(true);
         }
 
@@ -365,7 +378,13 @@ namespace QuestSaber
             // NO global rotation animation: ArcViewer's `doRotationAnimation` is OFF by default
             // (only via setting/force-accuracy). Notes immediately stand at their target rotation; only
             // Noodle notes carry a free rotation (`_targetRotation`).
-            transform.localRotation = _targetRotation;
+            // Written only when it actually changed: a constant localRotation assignment every
+            // frame dirties the transform for no reason (cost per active note per frame).
+            if (!_rotationApplied)
+            {
+                transform.localRotation = _targetRotation;
+                _rotationApplied = true;
+            }
 
             float z = transform.localPosition.z;
             if (!IsConsumed && z <= GameConfig.NoteMissZ)
@@ -536,6 +555,17 @@ namespace QuestSaber
         /// </summary>
         private void DoSlice(Vector3 slicePoint, Vector3 planeNormal, Material crossSection)
         {
+            // Frame budget: over the cap the note is still scored and still bursts sparks,
+            // it just does not spawn the two flying halves this frame.
+            int frame = Time.frameCount;
+            if (frame != _sliceFrame)
+            {
+                _sliceFrame = frame;
+                _sliceCountThisFrame = 0;
+            }
+            if (_sliceCountThisFrame >= MaxVisualSlicesPerFrame) return;
+            _sliceCountThisFrame++;
+
             // The arrow sits as a sub-mesh in the note mesh and is therefore automatically
             // sliced along - no separate arrow object anymore.
             SliceVisual(gameObject, transform, slicePoint, planeNormal, crossSection);
@@ -579,13 +609,11 @@ namespace QuestSaber
         {
             if (piece == null) return;
             var rb = piece.AddComponent<Rigidbody>();
-            // Instead of a convex MeshCollider (the convex-hull cook runs synchronously on the
-            // main thread = source of stutter during fast cuts), a cheap BoxCollider.
-            // Identical effect for the purely VISUAL halves; the cut visual itself
-            // (the EzySlice half-meshes) remains completely untouched. Size = note cube
-            // (local; the world scale is already in the half's localScale).
-            var col = piece.AddComponent<BoxCollider>();
-            col.size = Vector3.one * GameConfig.NoteSize;
+            // NO COLLIDER on purpose: the halves are purely visual. A BoxCollider would add
+            // two extra broadphase bodies per hit and buy nothing (notes, walls and sabers
+            // carry no colliders either). Without a collider the Rigidbody still integrates
+            // velocity + gravity, which is all the flying-apart effect needs.
+            rb.useGravity = true;
 
             // Visible flying apart instead of just "falling down": the halves are
             // their own WORLD objects (the room scale is already in their size), therefore

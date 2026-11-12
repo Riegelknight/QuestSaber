@@ -173,16 +173,26 @@ namespace QuestSaber
             _scoreTextPool.Push(tmp);
         }
 
-        /// <summary>Save the best score immediately once it is beaten (not only at song end).</summary>
+        /// <summary>
+        /// Best score of the CURRENT song, cached at song load. Without this cache every
+        /// single hit ran a linear scan over the whole score table (two scans per chain
+        /// link!) - on a large library that is a real per-hit cost for no benefit.
+        /// </summary>
+        private int _runBest;
+
+        /// <summary>Save the best score once it is beaten (not only at song end).
+        /// In-memory value is always current; the disk write keeps the existing throttle
+        /// (max. 1x/s) and the profile lookup only runs when that throttle actually
+        /// flushes, instead of on every hit.</summary>
         private void TrySaveBestImmediately()
         {
             if (_player == null || _current == null) return;
-            int best = _player.GetBest(_current.BestKey);
-            if (_score > best)
-            {
-                _player.SetBest(_current.BestKey, (int)Math.Min(_score, int.MaxValue));
-                Save();
-            }
+            if (_score <= _runBest) return;
+            _runBest = (int)Math.Min(_score, int.MaxValue);
+            _savePending = true;
+            if (Time.unscaledTime - _lastSaveTime < SaveThrottleSeconds) return;
+            _player.SetBest(_current.BestKey, _runBest);
+            FlushSave();
         }
 
         private void OnNoteMissed(NoteView note)
@@ -230,10 +240,16 @@ namespace QuestSaber
 
         private void OnSongEnded()
         {
-            if (_player != null && _current != null && _score > _player.GetBest(_current.BestKey))
+            // The in-memory best is authoritative (it is updated on every hit, the profile
+            // entry only on the save throttle). Write it once here, then let LoadSong flush.
+            if (_player != null && _current != null)
             {
-                _player.SetBest(_current.BestKey, (int)Math.Min(_score, int.MaxValue));
-                Save(); // mark as "pending" - the write happens in the LoadSong flush
+                if (_score > _runBest) _runBest = (int)Math.Min(_score, int.MaxValue);
+                if (_runBest > 0)
+                {
+                    _player.SetBest(_current.BestKey, _runBest);
+                    _savePending = true;
+                }
             }
             // Continue seamlessly: next song (with only one it comes back immediately).
             // The next song starts on Standard again (X behavior); only a map without

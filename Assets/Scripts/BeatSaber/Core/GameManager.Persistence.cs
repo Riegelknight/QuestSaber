@@ -179,7 +179,7 @@ namespace QuestSaber
                     Directory.CreateDirectory(GameConfig.SaveRootPath);
                     _saveDirReady = true;
                 }
-                File.WriteAllText(GameConfig.ProfilesPath, JsonUtility.ToJson(_save, true));
+                File.WriteAllText(GameConfig.ProfilesPath, JsonUtility.ToJson(_save, false));
             }
             catch (Exception ex)
             {
