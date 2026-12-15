@@ -13,7 +13,7 @@ https://youtu.be/XaOJp0y6dqE
 *Note: No developer mode, no online connection, no SideQuest and no boundary/play-area setup needed.*
 
 1. Download the APK in the headset's browser, or copy it into the headset's **Download** folder: <https://github.com/Riegelknight/QuestSaber/releases/latest>
-2. In **Download** tap the three dots (...) next to `QuestSaber-apk2.apk` → *Open with* → **Package installer**.
+2. In **Download** tap the three dots (...) next to `QuestSaber-apk9.apk` → *Open with* → **Package installer**.
 3. The game will now appear in your library → menu → under **Unknown Sources**.
 
 Demo song: "Death to Disco" by Freeek
@@ -61,7 +61,7 @@ Once installed, you can connect your Quest to your PC at any time. **No further 
 
 1. **Unity 6000.6.5f1** (Unity 6.6) with Android Build Support – Unity's **Mixed Reality** template (`com.unity.template.mixedreality`) — <https://unity.com/releases/editor/archive>
 2. `Packages/manifest.json` → Check the **Meta XR SDK** version (`com.meta.xr.sdk.all`, `207.0.0`)
-3. Bundle `apk2` (code `4`), package id `com.questsaber.questsaber`, minSdk/targetSdk 34, ARM64, IL2CPP
+3. Bundle `apk9` (code `11`), package id `com.questsaber.questsaber`, minSdk/targetSdk 34, ARM64, IL2CPP
 4. Build: menu **`QuestSaber > Build Android APK`** → `Builds\QuestSaber-<version>.apk` (older APKs move to `Builds\archive\`). The build aborts before compiling if an environment scene is missing from the build settings, or if Meta XR's *Project Validation* has silently rewritten the critical player settings — **never press "Fix All" / "Apply All" there**.
 
 ### Code Notes
