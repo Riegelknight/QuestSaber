@@ -51,6 +51,10 @@ public class Bloomfog : ScriptableRendererFeature
     // is NOT touched by the feature (otherwise its FOV would be overwritten).
     public static Camera CaptureCamera;
 
+    /// <summary>Last outcome of the glow pass (debug log + editor VisualProbe): where it stopped, or
+    /// "ok WxH" once the glow buffer was written. A silently missing glow looks like "too dark".</summary>
+    public static string Status = "never recorded";
+
     // ---- output texture ----
     /// <summary>
     /// The persistent blurred capture (level 0). Published to the shaders as a global
@@ -71,6 +75,11 @@ public class Bloomfog : ScriptableRendererFeature
         bloomFogPass?.Dispose();
         bloomFogPass = new BloomFogPass(settings);
         bloomFogPass.renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing;
+        // The pass reads the colour the capture camera rendered. Without an intermediate texture an
+        // HDR capture renders straight into its R11G11B10 target, and reading that target inside the
+        // same graph left the capture AND the glow black (editor VisualProbe: no pass = lasers up to
+        // 5.5, with pass = 0). URP 17's flag for passes that read the camera colour fixes it.
+        bloomFogPass.requiresIntermediateTexture = true;
     }
 
     protected override void Dispose(bool disposing)
@@ -122,6 +131,7 @@ public class Bloomfog : ScriptableRendererFeature
         if (settings.blurMaterial && settings.prepassMaterial
             && CaptureCamera != null && renderingData.cameraData.camera == CaptureCamera)
         {
+            Status = "enqueued, not recorded";
             renderer.EnqueuePass(bloomFogPass);
         }
     }
@@ -226,22 +236,33 @@ public class Bloomfog : ScriptableRendererFeature
                     //Bloomfog shouldn't be used, just output a black texture
                     Shader.SetGlobalTexture(settings.outputTextureName, Texture2D.blackTexture);
                 }
+                Status = "disabled";
                 return;
             }
 
             if (settings.prepassMaterial == null || settings.blurMaterial == null)
+            {
+                Status = "materials missing";
                 return;
+            }
 
             var resourceData = frameData.Get<UniversalResourceData>();
             var cameraData = frameData.Get<UniversalCameraData>();
 
             //Safety net: the feature only runs for the capture camera (gate in AddRenderPasses).
             if (CaptureCamera == null || cameraData.camera != CaptureCamera)
-                return;
+                return;   // other cameras: not an error
 
-            TextureHandle source = resourceData.cameraColor;
+            // The colour the capture camera rendered into. NOT resourceData.cameraColor: URP only
+            // creates that intermediate texture when it needs one; an HDR camera rendering straight
+            // into its HDR target has none, and the glow pass then silently produced nothing
+            // (no glow, no reflections on device). activeColorTexture is valid in both cases.
+            TextureHandle source = resourceData.activeColorTexture;
             if (!source.IsValid())
+            {
+                Status = "camera colour invalid";
                 return;
+            }
 
             BloomfogQualityPreset qualitySettings = settings.currentQualityPreset;
 
@@ -273,6 +294,7 @@ public class Bloomfog : ScriptableRendererFeature
             };
             RenderingUtils.ReAllocateHandleIfNeeded(ref _outputHandle, outputDesc, FilterMode.Bilinear, TextureWrapMode.Clamp, name: "BloomfogOutput");
             _outputTexture = _outputHandle.rt;
+            Status = "ok " + width + "x" + height;
             TextureHandle output = renderGraph.ImportTexture(_outputHandle);
             _tempHandles[0] = output;
 

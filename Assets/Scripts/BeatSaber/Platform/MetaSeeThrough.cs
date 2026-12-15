@@ -155,7 +155,7 @@ namespace QuestSaber
             // HDR only outside passthrough: in see-through it does nothing (the
             // compositor shows the camera image); in Default/animated it provides the
             // bloom glow of the emissive environment.
-            cam.allowHDR = !seethrough;
+            cam.allowHDR = false;   // main camera always LDR (EnvironmentDirector.SetCameraClear); only the bloomfog capture is HDR
         }
 
         /// <summary>

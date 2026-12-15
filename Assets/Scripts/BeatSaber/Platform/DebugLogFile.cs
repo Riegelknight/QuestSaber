@@ -515,6 +515,7 @@ namespace QuestSaber
                       (MetaPerformance.FrameRateRepairs > 0
                           ? " repairs=" + MetaPerformance.FrameRateRepairs : string.Empty) +
                       " display=" + MetaPerformance.SafeDisplayRefreshHz().ToString("0") + "Hz" +
+                      " glow=" + Bloomfog.Status +
                       " hitches=+" + hitches +
                       " worst=" + MetaPerformance.PeakFrameMs.ToString("0.0") + "ms" +
                       " gc=" + (GC.GetTotalMemory(false) / (1024 * 1024)) + "MB " +

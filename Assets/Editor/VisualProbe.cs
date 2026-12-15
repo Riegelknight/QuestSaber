@@ -1,287 +1,300 @@
 // ==============================================================================
-//  VisualProbe - renders the ArcViewer look in the EDITOR and measures it.
+//  VisualProbe - renders the stage look in the EDITOR exactly like the game sets it up,
+//  so the look can be checked from images BEFORE anyone puts the headset on.
 // ==============================================================================
-//  Why: the visual look (bloomfog capture -> _BloomfogTex -> platform shader) is a
-//  chain of render steps that cannot be verified by reading code. This tool runs the
-//  real pipeline (capture camera + Bloomfog renderer feature + main-camera view) in
-//  the editor and writes brightness statistics per image region to Logs/VisualProbe/.
+//  Same chain as EnvironmentDirector: stage root with the environment scene under it,
+//  room-fixed bloomfog capture camera (child of the root, 2 m high), _BloomfogCaptureVP /
+//  _BloomfogCaptureV, fog globals, black ambient and black fallback reflection, lights set through
+//  the stage's real LightHandlers (laser = colour x LightEmission, glow = colour).
 //
-//  Headless (NO -nographics - a real GPU is required):
-//    Unity.exe -batchmode -quit -projectPath <p> ^
-//      -executeMethod QuestSaber.EditorTools.VisualProbe.Run ^
-//      -logFile <p>/Logs/probe.log
+//  Per environment it writes to Logs/VisualProbe/<env>/:
+//    1_front.png      player view, lights on
+//    2_floor.png      looking down at the floor/track (reflections)
+//    3_room40.png     stage rotated 40 deg (room turned with the stick), same view:
+//                     glow and reflections must stay ON the stage
+//    4_lights_off.png all lights off: must be black
+//    5_fog.png        the blurred glow buffer itself
+//    6_capture_raw.png what the glow camera sees (HDR, tonemapped)
+//    7_notes.png      real notes (NoteView meshes + materials) in front of the player
+//  plus stats.txt (average / max brightness, lit share).
 //
-//  Optional: -probeEnv DefaultEnvironment   (environment scene to load)
+//  Headless (NO -nographics - a real GPU is required), started by the watcher:
+//    Unity.exe -batchmode -quit -projectPath <p> -executeMethod QuestSaber.EditorTools.VisualProbe.Run
+//              [-probeEnv DefaultEnvironment,MonstercatEnvironment]
 // ==============================================================================
 using System;
 using System.IO;
+using System.Reflection;
 using System.Text;
+using QuestSaber.Environment;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
 
 namespace QuestSaber.EditorTools
 {
     public static class VisualProbe
     {
-        private const int Width = 640;
-        private const int Height = 360;
-        private const string OutDir = "Logs/VisualProbe";
+        private const int Size = 512;
+        private const string OutRoot = "Logs/VisualProbe";
+        // Same values as EnvironmentDirector
+        private const float FogAttenuation = 1000f, FogOffset = 0f, FogHeight = 25f, FogStartY = -80f;
+        private const float CaptureCamHeight = 2.0f;
+        private const int LightGlowLayer = 11;
 
-        private static readonly StringBuilder Log = new StringBuilder();
+        private static readonly Color Red = new Color(0.85f, 0.08f, 0.10f, 1f);
+        private static readonly Color Blue = new Color(0.10f, 0.25f, 0.90f, 1f);
 
         public static void Run()
         {
-            Directory.CreateDirectory(OutDir);
-            string env = Arg("-probeEnv") ?? "DefaultEnvironment";
-
-            try
+            string envArg = Arg("-probeEnv") ?? "DefaultEnvironment,MonstercatEnvironment";
+            var all = new StringBuilder();
+            foreach (string env in envArg.Split(','))
             {
-                EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity", OpenSceneMode.Single);
-                var scene = EditorSceneManager.OpenScene(
-                    "Assets/ArcViewerEnvironmentScenes/" + env + ".unity", OpenSceneMode.Additive);
-                Log.AppendLine($"env scene loaded: {env} valid={scene.IsValid()}");
-
-                Inventory();
-                EmulateLightshow();
-                SetFogGlobals();
-
-                // ---------------- the player's view (main-camera stand-in) ----------------
-                var viewGo = new GameObject("[Probe View]");
-                viewGo.transform.position = new Vector3(0f, 1.6f, -1.5f);
-                viewGo.transform.rotation =
-                    Quaternion.LookRotation(new Vector3(0f, 0.9f, 6f) - viewGo.transform.position);
-                var view = viewGo.AddComponent<Camera>();
-                view.clearFlags = CameraClearFlags.SolidColor;
-                view.backgroundColor = Color.black;
-                view.allowHDR = true;
-                view.allowMSAA = false;
-                view.cullingMask = ~0;
-                view.fieldOfView = 60f;
-                view.nearClipPlane = 0.05f;
-                view.farClipPlane = 400f;
-                view.enabled = false;
-                var vd = view.GetUniversalAdditionalCameraData();
-                if (vd != null) { vd.allowXRRendering = false; vd.renderPostProcessing = false; }
-                var viewRt = new RenderTexture(Width, Height, 24, RenderTextureFormat.DefaultHDR);
-                view.targetTexture = viewRt;
-
-                // ---- A) shader path test: feed a KNOWN fog texture ------------------
-                // If the floor stays dark with a bright magenta fog, the problem is in the
-                // platform shader; if it turns magenta, only the fog CONTENT is missing.
-                var magenta = new Texture2D(8, 8, TextureFormat.RGBAFloat, false, true);
-                var px = new Color[64];
-                for (int i = 0; i < px.Length; i++) px[i] = new Color(1f, 0f, 1f, 1f);
-                magenta.SetPixels(px);
-                magenta.Apply(false);
-                Shader.SetGlobalTexture("_BloomfogTex", magenta);
-                Render(view);
-                Stats("A view / magenta fog", viewRt);
-                Save(viewRt, "A_view_magenta_fog.png");
-
-                Shader.SetGlobalTexture("_BloomfogTex", Texture2D.blackTexture);
-                Render(view);
-                Stats("B view / black fog", viewRt);
-                Save(viewRt, "B_view_black_fog.png");
-
-                // ---- C) the real capture (only layer 11 = glow) ---------------------
-                var captureGo = new GameObject("[Probe Capture]");
-                captureGo.transform.position = new Vector3(0f, 2f, 0f);
-                captureGo.transform.rotation = Quaternion.identity;
-                var capture = captureGo.AddComponent<Camera>();
-                capture.clearFlags = CameraClearFlags.SolidColor;
-                capture.backgroundColor = Color.black;
-                capture.allowHDR = true;
-                capture.allowMSAA = false;
-                capture.cullingMask = (1 << 11) | (1 << 8); // glow + sabers (see EnvironmentDirector)
-                capture.fieldOfView = 80f;
-                capture.nearClipPlane = 0.05f;
-                capture.farClipPlane = 400f;
-                capture.enabled = false;
-                var cd = capture.GetUniversalAdditionalCameraData();
-                if (cd != null) { cd.allowXRRendering = false; cd.renderPostProcessing = false; }
-
-                Bloomfog.CaptureCamera = capture;
-                Bloomfog.Enabled = true;
-                Bloomfog.Quality = 1;
-
-                var captureRt = new RenderTexture(Width, Height, 24, RenderTextureFormat.DefaultHDR);
-                capture.targetTexture = captureRt;
-                Render(capture);
-                Log.AppendLine($"bloomfog: enabled={Bloomfog.Enabled} output=" +
-                               $"{(Bloomfog.OutputTexture == null ? "null" : Bloomfog.OutputTexture.name)}");
-                Stats("C capture (layer 11 raw)", captureRt);
-                Save(captureRt, "C_capture_layer11.png");
-
-                var fogTex = Bloomfog.OutputTexture;
-                if (fogTex != null)
-                {
-                    Log.AppendLine($"fog output RT: {fogTex.width}x{fogTex.height}");
-                    if (fogTex is RenderTexture fogRt)
-                    {
-                        Stats("D fog output RT", fogRt);
-                        Save(fogRt, "D_fog_output.png");
-                    }
-                }
-                else
-                {
-                    Log.AppendLine("fog output RT: (none)");
-                }
-
-                // Publish exactly like EnvironmentDirector.PublishBloomfogTexture (main
-                // thread, before the main camera renders).
-                Shader.SetGlobalTexture("_BloomfogTex", fogTex != null ? fogTex : Texture2D.blackTexture);
-                var globalFog = Shader.GetGlobalTexture("_BloomfogTex");
-                Log.AppendLine($"global _BloomfogTex = {(globalFog == null ? "null" : globalFog.GetType().Name + " '" + globalFog.name + "'")}");
-
-                // ---- F) player view with the REAL fog ------------------------------
-                Render(view);
-                Stats("F view / real fog", viewRt);
-                Save(viewRt, "F_view_real_fog.png");
-
-                // ---- G) same, ambient forced to black (lights off target) -----------
-                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-                RenderSettings.ambientLight = Color.black;
-                RenderSettings.ambientIntensity = 0f;
-                DynamicGI.UpdateEnvironment();
-                Render(view);
-                Stats("G view / real fog + black ambient", viewRt);
-                Save(viewRt, "G_view_real_fog_black_ambient.png");
-
-                Log.AppendLine($"RenderSettings before probe: ambientMode={RenderSettings.ambientMode} " +
-                               $"light={RenderSettings.ambientLight}");
+                var log = new StringBuilder();
+                string dir = Path.Combine(OutRoot, env.Trim());
+                Directory.CreateDirectory(dir);
+                try { ProbeEnvironment(env.Trim(), dir, log); }
+                catch (Exception ex) { log.AppendLine("EXCEPTION: " + ex); }
+                File.WriteAllText(Path.Combine(dir, "stats.txt"), log.ToString());
+                all.AppendLine("== " + env).Append(log);
             }
-            catch (Exception ex)
-            {
-                Log.AppendLine("EXCEPTION: " + ex);
-            }
-
-            File.WriteAllText(Path.Combine(OutDir, "probe.txt"), Log.ToString());
-            Debug.Log("[VisualProbe]\n" + Log);
+            Debug.Log("[VisualProbe]\n" + all);
         }
 
-        private static void Inventory()
+        private static void ProbeEnvironment(string env, string dir, StringBuilder log)
         {
-            var renderers = UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include);
-            int[] perLayer = new int[32];
-            foreach (var r in renderers) perLayer[r.gameObject.layer]++;
-            var counts = new StringBuilder();
-            foreach (int l in new[] { 0, 7, 8, 9, 10, 11 })
-                if (perLayer[l] > 0) counts.Append($"{l}={perLayer[l]} ");
-            Log.AppendLine("renderers per layer: " + counts);
+            // The editor runs the PC quality level (another URP asset WITHOUT the Bloomfog feature):
+            // use the level the Quest uses.
+            QualitySettings.SetQualityLevel(AndroidQualityLevel(), true);
+            log.AppendLine($"quality level {QualitySettings.GetQualityLevel()} pipeline={QualitySettings.renderPipeline?.name}");
+            var main = EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity", OpenSceneMode.Single);
+            var envScene = EditorSceneManager.OpenScene("Assets/ArcViewerEnvironmentScenes/" + env + ".unity", OpenSceneMode.Additive);
+            log.AppendLine($"scene {env} valid={envScene.IsValid()}");
+            // The game's own camera rig must not interfere: switch off every scene camera.
+            foreach (var c in UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsInactive.Include)) c.enabled = false;
 
-            int glow = 0;
-            foreach (var r in renderers)
-                if (r.gameObject.layer == 11 && r.enabled) glow++;
-            Log.AppendLine($"enabled layer-11 glow renderers: {glow}");
-        }
+            // Stage root (= EnvironmentDirector._root) with the environment under it
+            var root = new GameObject("[Probe Stage Root]").transform;
+            foreach (var go in envScene.GetRootGameObjects()) go.transform.SetParent(root, true);
+            SceneManager.MoveGameObjectToScene(root.gameObject, main);
 
-        /// <summary>LightHandler sets _LaserColor via MaterialPropertyBlock at runtime only.
-        /// For the probe the emitters get realistic event colours (alpha 1 - the glow is NOT
-        /// multiplied by LightEmission, only the laser CORE is) so the capture brightness
-        /// matches the game.</summary>
-        private static void EmulateLightshow()
-        {
-            int n = 0;
-            var renderers = UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include);
-            var block = new MaterialPropertyBlock();
-            foreach (var r in renderers)
-            {
-                if (r.gameObject.layer != 11) continue;
-                r.GetPropertyBlock(block);
-                block.SetColor("_LaserColor", (n & 1) == 0
-                    ? new Color(0.85f, 0.08f, 0.10f, 1f)
-                    : new Color(0.10f, 0.25f, 0.90f, 1f));
-                block.SetFloat("_ColorMult", 1f);
-                r.SetPropertyBlock(block);
-                n++;
-            }
-            Log.AppendLine($"emulated lightshow on {n} glow renderer(s)");
-        }
+            // Ambient black (EnvironmentDirector.ForceBlackAmbient)
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = Color.black;
+            RenderSettings.ambientSkyColor = Color.black;
+            RenderSettings.ambientEquatorColor = Color.black;
+            RenderSettings.ambientGroundColor = Color.black;
+            RenderSettings.ambientIntensity = 0f;
+            var black = new Cubemap(1, TextureFormat.RGBA32, false);
+            for (int f = 0; f < 6; f++) black.SetPixel((CubemapFace)f, 0, 0, Color.black);
+            black.Apply();
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+            RenderSettings.customReflectionTexture = black;
+            RenderSettings.reflectionIntensity = 0f;
+            DynamicGI.UpdateEnvironment();
 
-        /// <summary>EnvironmentDirector.Awake sets the room fog globals; without them the
-        /// height-fog math divides by zero (NaN) and every platform surface renders black
-        /// regardless of the fog texture - which would make this probe lie.</summary>
-        private static void SetFogGlobals()
-        {
-            const float fogAttenuation = 1000f;
-            const float fogOffset = 0f;
-            const float fogHeight = 25f;
-            const float fogStartY = -80f;
-            Shader.SetGlobalFloat("_CustomFogAttenuation", 1f / fogAttenuation);
-            Shader.SetGlobalFloat("_CustomFogOffset", fogOffset);
-            Shader.SetGlobalFloat("_CustomFogHeightFogHeight", fogHeight);
-            Shader.SetGlobalFloat("_CustomFogHeightFogStartY", fogStartY);
+            Shader.SetGlobalFloat("_CustomFogAttenuation", 1f / FogAttenuation);
+            Shader.SetGlobalFloat("_CustomFogOffset", FogOffset);
+            Shader.SetGlobalFloat("_CustomFogHeightFogHeight", FogHeight);
+            Shader.SetGlobalFloat("_CustomFogHeightFogStartY", FogStartY);
             Shader.SetGlobalFloat("_RoomScale", 1f);
             Shader.SetGlobalVector("_RoomAnchorPos", Vector3.zero);
-            Log.AppendLine("fog globals set (attenuation/offset/height/startY)");
+
+            // Player view = main camera (Bloomfog.OnCameraPreCull reads Camera.main)
+            var viewGo = new GameObject("[Probe View]") { tag = "MainCamera" };
+            var view = viewGo.AddComponent<Camera>();
+            view.clearFlags = CameraClearFlags.SolidColor;
+            view.backgroundColor = Color.black;
+            view.allowHDR = false;               // like the game's main camera
+            view.allowMSAA = false;
+            view.fieldOfView = 90f;              // about one Quest 3 eye
+            view.nearClipPlane = 0.05f;
+            view.farClipPlane = 1000f;
+            view.enabled = true;   // Camera.main only finds enabled cameras (Bloomfog.OnCameraPreCull needs it)
+            var vd = view.GetUniversalAdditionalCameraData();
+            vd.allowXRRendering = false;
+            vd.renderPostProcessing = false;     // no post on the main camera (EnvironmentDirector)
+            var viewRt = new RenderTexture(Size, Size, 24, RenderTextureFormat.ARGB32);
+            view.targetTexture = viewRt;
+            view.aspect = 1f;
+
+            // Room-fixed capture camera (EnvironmentDirector.EnsureCaptureCamera)
+            var capGo = new GameObject("[Probe Capture]");
+            capGo.transform.SetParent(root, false);
+            capGo.transform.localPosition = new Vector3(0f, CaptureCamHeight, 0f);
+            capGo.transform.localRotation = Quaternion.identity;
+            var cap = capGo.AddComponent<Camera>();
+            cap.enabled = false;
+            cap.clearFlags = CameraClearFlags.SolidColor;
+            cap.backgroundColor = Color.black;
+            cap.allowHDR = true;
+            cap.allowMSAA = false;
+            cap.cullingMask = (1 << LightGlowLayer) | (1 << GameConfig.SaberLayer);
+            cap.nearClipPlane = 0.05f;
+            cap.farClipPlane = 1000f;
+            var cd = cap.GetUniversalAdditionalCameraData();
+            cd.allowXRRendering = false;
+            cd.renderPostProcessing = false;
+            var capRt = new RenderTexture(Mathf.RoundToInt(512 * view.aspect), 512, 24, RenderTextureFormat.DefaultHDR);
+            cap.targetTexture = capRt;
+            cap.aspect = view.aspect;
+            Bloomfog.CaptureCamera = cap;
+            Bloomfog.Enabled = true;
+            Bloomfog.Quality = 1;
+
+            // Live reflection probe (EnvironmentDirector.EnsureReflectionProbe)
+            var lights = SetupLights(log);
+            int[] perLayer = new int[32];
+            foreach (var r in UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include))
+                if (r.enabled && r.gameObject.activeInHierarchy) perLayer[r.gameObject.layer]++;
+            var layers = new StringBuilder();
+            for (int l = 0; l < 32; l++) if (perLayer[l] > 0) layers.Append(l).Append('=').Append(perLayer[l]).Append(' ');
+            log.AppendLine("active renderers per layer: " + layers);
+            int glowLayer = 0, glowNull = 0;
+            foreach (var l in lights) { if (l.Glow == null) glowNull++; else if (l.Glow.gameObject.layer == LightGlowLayer) glowLayer++; }
+            log.AppendLine($"glow renderers on layer {LightGlowLayer}: {glowLayer}, handlers without glow renderer: {glowNull}");
+
+            void Shot(string name, Vector3 pos, Vector3 euler, float roomYaw, bool lightsOn)
+            {
+                root.rotation = Quaternion.Euler(0f, roomYaw, 0f);
+                SetLights(lights, lightsOn);
+                viewGo.transform.SetPositionAndRotation(pos, Quaternion.Euler(euler));
+                cap.Render();                                  // Bloomfog pass (PreCull sets FOV + ratio)
+                var fog = Bloomfog.OutputTexture;
+                if (name.StartsWith("1_")) log.AppendLine("bloomfog status: " + Bloomfog.Status);
+                Shader.SetGlobalTexture("_BloomfogTex", fog != null ? fog : Texture2D.blackTexture);
+                Shader.SetGlobalMatrix("_BloomfogCaptureVP", cap.projectionMatrix * cap.worldToCameraMatrix);
+                Shader.SetGlobalMatrix("_BloomfogCaptureV", cap.worldToCameraMatrix);
+                view.Render();
+                Save(viewRt, Path.Combine(dir, name), log);
+                if (name.StartsWith("1_") && fog is RenderTexture fogRt) Save(fogRt, Path.Combine(dir, "5_fog.png"), log);
+                if (name.StartsWith("1_")) Save(capRt, Path.Combine(dir, "6_capture_raw.png"), log);
+            }
+
+            Vector3 eye = new Vector3(0f, 1.7f, 0f);
+            Shot("1_front.png", eye, new Vector3(8f, 0f, 0f), 0f, true);
+            Shot("2_floor.png", eye, new Vector3(50f, 0f, 0f), 0f, true);
+            Shot("3_room40.png", eye, new Vector3(8f, 0f, 0f), 40f, true);
+            Shot("4_lights_off.png", eye, new Vector3(8f, 0f, 0f), 0f, false);
+
+            // Notes in front of the player (real meshes + materials of NoteView), lights on
+            var notes = new GameObject("[Probe Notes]").transform;
+            notes.SetParent(root, false);
+            var mesh = QuestSaber.NoteView.CachedBodyMeshArrowed;
+            for (int i = 0; i < 4; i++)
+            {
+                bool red = i % 2 == 0;
+                var n = new GameObject("Note" + i);
+                n.layer = GameConfig.NoteLayer;
+                n.transform.SetParent(notes, false);
+                n.transform.localPosition = new Vector3(-0.6f + 0.4f * i, 1.0f + 0.25f * (i % 2), 1.8f);
+                n.transform.localRotation = Quaternion.Euler(0f, 0f, i * 90f);
+                n.transform.localScale = Vector3.one * 0.8f;
+                n.AddComponent<MeshFilter>().sharedMesh = mesh;
+                n.AddComponent<MeshRenderer>().sharedMaterials = red
+                    ? new[] { QuestSaber.NoteView.BodyMaterialRed, QuestSaber.NoteView.ArrowMaterialRed }
+                    : new[] { QuestSaber.NoteView.BodyMaterialBlue, QuestSaber.NoteView.ArrowMaterialBlue };
+            }
+            log.AppendLine("note mesh: " + (mesh != null ? mesh.name + " sub=" + mesh.subMeshCount : "null"));
+            Shot("7_notes.png", eye, new Vector3(20f, 0f, 0f), 0f, true);
+            UnityEngine.Object.DestroyImmediate(notes.gameObject);
+            log.AppendLine($"capture fov={cap.fieldOfView:0}");
         }
 
-        private static void Render(Camera cam)
+        /// <summary>The quality level the Android build uses (ProjectSettings/QualitySettings.asset).</summary>
+        private static int AndroidQualityLevel()
         {
-            cam.Render();
-            GL.Flush();
+            var text = File.ReadAllText("ProjectSettings/QualitySettings.asset");
+            var m = System.Text.RegularExpressions.Regex.Match(text, @"Android: (\d+)");
+            return m.Success ? int.Parse(m.Groups[1].Value) : 1;
         }
 
-        private static void Stats(string label, RenderTexture rt)
+        private struct ProbeLight { public MeshRenderer Laser, Glow; public float Emission, GlowMult; public Color Color; }
+
+        /// <summary>The stage's LightHandlers drive the laser (core) and glow renderers. Their private
+        /// fields are read here so the probe colours the same renderers as the game does.</summary>
+        private static ProbeLight[] SetupLights(StringBuilder log)
         {
+            const BindingFlags F = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            var handlers = UnityEngine.Object.FindObjectsByType<LightHandler>(FindObjectsInactive.Include);
+            var list = new ProbeLight[handlers.Length];
+            for (int i = 0; i < handlers.Length; i++)
+            {
+                var h = handlers[i];
+                list[i] = new ProbeLight
+                {
+                    Laser = typeof(LightHandler).GetField("meshRenderer", F).GetValue(h) as MeshRenderer,
+                    Glow = typeof(LightHandler).GetField("glowRenderer", F).GetValue(h) as MeshRenderer,
+                    Emission = h.emissionMult,
+                    GlowMult = h.glowMult,
+                    Color = (h.id & 1) == 0 ? Red : Blue
+                };
+            }
+            log.AppendLine($"light handlers: {handlers.Length}");
+            return list;
+        }
+
+        private static void SetLights(ProbeLight[] lights, bool on)
+        {
+            var block = new MaterialPropertyBlock();
+            foreach (var l in lights)
+            {
+                Color c = on ? l.Color : Color.clear;
+                if (l.Laser != null)
+                {
+                    block.Clear();
+                    block.SetFloat("_ColorMult", l.Emission);
+                    block.SetColor("_LaserColor", EnvironmentLightManager.GetLaserColor(c));
+                    l.Laser.SetPropertyBlock(block);
+                }
+                if (l.Glow != null)
+                {
+                    block.Clear();
+                    block.SetFloat("_ColorMult", l.GlowMult);
+                    block.SetColor("_LaserColor", EnvironmentLightManager.GetLaserGlowColor(c));
+                    l.Glow.SetPropertyBlock(block);
+                }
+            }
+        }
+
+        private static void Save(RenderTexture rt, string path, StringBuilder log)
+        {
+            // HDR targets (R11G11B10 / half) are copied into a plain float target first:
+            // ReadPixels straight from them returned zeros (the capture looked empty).
+            var readable = RenderTexture.GetTemporary(rt.width, rt.height, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            Graphics.Blit(rt, readable);
             var prev = RenderTexture.active;
-            RenderTexture.active = rt;
+            RenderTexture.active = readable;
             var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGBAFloat, false, true);
             tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
             tex.Apply(false);
             RenderTexture.active = prev;
-            Stats(label, tex);
-            UnityEngine.Object.DestroyImmediate(tex);
-        }
-
-        private static void Stats(string label, Texture2D tex)
-        {
-            Color[] px;
-            try { px = tex.GetPixels(); }
-            catch { Log.AppendLine($"{label}: not readable"); return; }
-
-            // Whole image + the lower half (the floor/track area where the fake
-            // reflections live) - a fog change is invisible in the whole-image average
-            // because the lasers are overdriven HDR.
-            float allSum = 0, allMax = 0, lowSum = 0, lowMax = 0;
-            int allLit = 0, lowLit = 0, lowCount = 0;
-            int w = tex.width;
-            for (int y = 0; y < tex.height; y++)
+            RenderTexture.ReleaseTemporary(readable);
+            var px = tex.GetPixels();
+            float sum = 0f, max = 0f; int lit = 0, white = 0;
+            var outPx = new Color32[px.Length];
+            for (int i = 0; i < px.Length; i++)
             {
-                for (int x = 0; x < w; x++)
-                {
-                    var c = px[y * w + x];
-                    float v = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
-                    allSum += v;
-                    if (v > allMax) allMax = v;
-                    if (v > 0.02f) allLit++;
-                    if (y < tex.height / 2)
-                    {
-                        lowCount++;
-                        lowSum += v;
-                        if (v > lowMax) lowMax = v;
-                        if (v > 0.02f) lowLit++;
-                    }
-                }
+                var c = px[i];
+                float v = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+                sum += v; if (v > max) max = v;
+                if (v > 0.05f) lit++;
+                if (Mathf.Min(c.r, Mathf.Min(c.g, c.b)) > 0.85f) white++;
+                // HDR buffers (glow) are shown tonemapped so the PNG shows their shape
+                var d = rt.format != RenderTextureFormat.ARGB32 ? new Color(c.r / (1 + c.r), c.g / (1 + c.g), c.b / (1 + c.b)) : c;
+                outPx[i] = new Color(Mathf.Clamp01(d.r), Mathf.Clamp01(d.g), Mathf.Clamp01(d.b), 1f);
             }
-            Log.AppendLine($"{label}: all avg={allSum / px.Length:0.0000} max={allMax:0.0} " +
-                           $"lit={100f * allLit / px.Length:0.0}% | floor avg={lowSum / Mathf.Max(1, lowCount):0.0000} " +
-                           $"max={lowMax:0.0} lit={100f * lowLit / Mathf.Max(1, lowCount):0.0}%");
-        }
-
-        private static void Save(RenderTexture rt, string name)
-        {
-            var prev = RenderTexture.active;
-            RenderTexture.active = rt;
-            var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false, false);
-            tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
-            tex.Apply(false);
-            RenderTexture.active = prev;
-            File.WriteAllBytes(Path.Combine(OutDir, name), tex.EncodeToPNG());
+            var png = new Texture2D(rt.width, rt.height, TextureFormat.RGBA32, false);
+            png.SetPixels32(outPx);
+            png.Apply(false);
+            File.WriteAllBytes(path, png.EncodeToPNG());
+            log.AppendLine($"{Path.GetFileName(path)}: avg={sum / px.Length:0.000} max={max:0.00} lit={100f * lit / px.Length:0.0}% white={100f * white / px.Length:0.0}%");
             UnityEngine.Object.DestroyImmediate(tex);
+            UnityEngine.Object.DestroyImmediate(png);
         }
 
         private static string Arg(string name)

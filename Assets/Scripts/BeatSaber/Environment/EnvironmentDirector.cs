@@ -52,21 +52,11 @@ namespace QuestSaber.Environment
         private string _desiredEnvironment = EnvironmentParametersTable.DefaultEnvironmentName;
         private Coroutine _loadRoutine;
 
-        private Volume _postVolume;
         private Camera _camera;
         private Camera _captureCamera;
         private RenderTexture _captureTexture;
         /// <summary>Fog texture currently published as the global `_BloomfogTex`.</summary>
         private Texture _publishedFogTexture;
-        private ReflectionProbe _reflectionProbe;
-
-        // The probe hangs on the room root and re-renders when its pose/scale
-        // has changed substantially (not every frame).
-        private Vector3 _probeAnchorPos;
-        private Quaternion _probeAnchorRot;
-        private Vector3 _probeAnchorScale;
-        private bool _probeAnchorValid;
-        private float _nextProbeRenderTime;
 
         // Trackers for the ROOM-local shader globals (_RoomScale/_RoomAnchorPos): set
         // only on change (no unnecessary SetGlobal calls per frame).
@@ -74,10 +64,6 @@ namespace QuestSaber.Environment
         private float _roomYGlobals;
         /// <summary>Next room-sync diagnostic log time (see LateUpdate).</summary>
         private float _nextRoomSyncLog;
-
-        // Layers that the reflection probe captures: structure (0) + lasers (10) + glow (11).
-        // Notes/walls/HUD deliberately NOT (static stage -> stable, no flicker).
-        private const int ReflectionCullingMask = (1 << 0) | (1 << 10) | (1 << 11);
 
         private void Awake()
         {
@@ -88,7 +74,7 @@ namespace QuestSaber.Environment
             // Pre-initialize globals so that no frame samples with a null matrix
             // (shader default would be 0 -> NaN UVs). Replaces every frame of UpdateCaptureMatrix.
             Shader.SetGlobalMatrix("_BloomfogCaptureVP", Matrix4x4.identity);
-            Shader.SetGlobalMatrix("_BloomfogCaptureRP", Matrix4x4.identity);
+            Shader.SetGlobalMatrix("_BloomfogCaptureV", Matrix4x4.identity);
 
             Bloomfog.Quality = BloomfogQuality;
             Shader.SetGlobalTexture("_BloomfogTex", Texture2D.blackTexture);
@@ -110,8 +96,6 @@ namespace QuestSaber.Environment
             // although the lights are off" report. Forced to flat black once here.
             ForceBlackAmbient();
 
-            EnsurePostFx();
-            EnsureReflectionProbe(); // Beat Saber look: baked reflection probes (dump)
         }
 
         private void OnDestroy()
@@ -125,35 +109,33 @@ namespace QuestSaber.Environment
             // room comes through (mode Passthrough OR Meta see-through switch on), the
             // environment must disappear - regardless of WHO set the state.
             bool seeThrough = Mode == BackgroundMode.Passthrough || MetaSeeThrough.Enabled;
-            if (!seeThrough) return;
+            if (!seeThrough) { _seeThroughSettled = false; return; }
 
             // (a) Stage root must never be active.
             if (_root != null && _root.gameObject.activeSelf) _root.gameObject.SetActive(false);
+
+            // (d) Keep the main camera transparent (Meta requirement: SolidColor alpha 0,
+            //     allowHDR off) - also against later opaque resets. Cheap, every frame.
+            EnforceTransparentCamera();
+
+            // (b)+(c) collect and switch every renderer only once per switch into see-through
+            // and after each finished stage load - NOT every frame (that allocated a renderer
+            // array per frame in the game's main mode = GC hitches on Quest).
+            if (_seeThroughSettled) return;
+            _seeThroughSettled = true;
 
             // (b) All renderers under the director (including hypothetical ones created
             //     outside of `_root`) are off - also covers the freshly loaded
             //     scene of a subsequently finished load operation.
             SetEnvironmentRenderers(false);
 
-            // (c) Bloomfog capture + reflection probe + fake reflection strength off.
+            // (c) Bloomfog capture off.
             SetBloomfogActive(false);
-            try
-            {
-                if (_reflectionProbe != null && _reflectionProbe.enabled)
-                {
-                    _reflectionProbe.enabled = false;
-                    Shader.SetGlobalFloat("_ProbeReflStrength", 0f);
-                }
-            }
-            catch
-            {
-                // The probe must never block the safety net.
-            }
-
-            // (d) Keep the main camera transparent (Meta requirement: SolidColor alpha 0,
-            //     allowHDR off) - also against later opaque resets.
-            EnforceTransparentCamera();
         }
+
+        /// <summary>False = the see-through safety net must collect the renderers again (mode switch,
+        /// finished stage load).</summary>
+        private bool _seeThroughSettled;
 
         // ==================================================================
         // Room synchronization (LateUpdate, after GameManager - DefaultExecutionOrder 1)
@@ -161,7 +143,7 @@ namespace QuestSaber.Environment
         // The stage is a child of the room root: it inherits position/rotation/scale
         // automatically. Here only the EFFECTS are updated that the transform alone
         // cannot carry along: the shaders' fog globals (room metric) and the
-        // world->capture VP of the capture. The probe re-renders on room change.
+        // world->capture VP of the capture.
         // ==================================================================
         private void LateUpdate()
         {
@@ -216,7 +198,6 @@ namespace QuestSaber.Environment
                 PublishBloomfogTexture();
             }
 
-            TrackReflectionProbe();
         }
 
         private void EnforceTransparentCamera()
@@ -242,26 +223,15 @@ namespace QuestSaber.Environment
         public void ApplyMode(BackgroundMode mode)
         {
             Mode = mode;
+            _seeThroughSettled = false;
             bool opaque = mode != BackgroundMode.Passthrough;
 
-            SetPostProcessing(opaque);
+            DisablePostProcessing();
             SetCameraClear(opaque);
             if (_root != null) _root.gameObject.SetActive(opaque);
             SetEnvironmentRenderers(opaque);
             bool lit = mode != BackgroundMode.Passthrough;
             SetBloomfogActive(lit);
-
-            // Reflection probe (real neon reflection on the floor), as in the original.
-            // The floor shader samples `unity_SpecCube0`; `_ProbeReflStrength` toggles on/off.
-            try
-            {
-                if (_reflectionProbe != null) _reflectionProbe.enabled = lit;
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[QuestSaber] Reflection probe: " + ex.Message);
-            }
-            Shader.SetGlobalFloat("_ProbeReflStrength", lit ? 1f : 0f);
 
             if (!opaque)
             {
@@ -321,52 +291,6 @@ namespace QuestSaber.Environment
             _root.localPosition = Vector3.zero;
             _root.localRotation = Quaternion.identity;
             _root.localScale = Vector3.one;
-        }
-
-        /// <summary>
-        /// Keeps the reflection probe at the room pose (it hangs as a child on the room root and
-        /// inherits pose + scale by itself) and re-renders it when the pose OR
-        /// scale has changed substantially. Since the stage remains static relative to the probe
-        /// (self-reflection), ONE render per substantial change is correct -
-        /// physically turning the player does NOT move the stage (no re-render),
-        /// room rotation/offset in the menu, room follow or live scaling however do.
-        /// </summary>
-        private void TrackReflectionProbe()
-        {
-            if (_reflectionProbe == null || !_reflectionProbe.enabled || _root == null) return;
-            Vector3 pos = _root.position;
-            Quaternion rot = _root.rotation;
-            Vector3 scale = _root.lossyScale;
-            bool changed = !_probeAnchorValid
-                || (pos - _probeAnchorPos).sqrMagnitude > 0.05f * 0.05f
-                || Quaternion.Angle(_probeAnchorRot, rot) > 0.5f
-                || (scale - _probeAnchorScale).sqrMagnitude > 0.001f * 0.001f;
-            if (!changed) return;
-            if (Time.unscaledTime < _nextProbeRenderTime)
-            {
-                // Room follow (stage moves every frame): throttle active. Update pose trackers
-                // only on the actual render, so that after the
-                // throttle expires it is guaranteed to render once more.
-                _probeAnchorValid = false;
-                return;
-            }
-            _probeAnchorPos = pos;
-            _probeAnchorRot = rot;
-            _probeAnchorScale = scale;
-            _probeAnchorValid = true;
-            // 0.35 s instead of 0.15 s: with "room follows player" the stage moves every
-            // frame, so the cubemap (6 faces) would be re-rendered ~7x per second - a visible
-            // frame pacing spike on Quest. The reflections are low-res and blurry, so a slower
-            // cadence is not noticeable but is measurably smoother.
-            _nextProbeRenderTime = Time.unscaledTime + 0.35f;
-            try
-            {
-                _reflectionProbe.RenderProbe();
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[QuestSaber] Reflection probe: render failed: " + ex.Message);
-            }
         }
 
         /// <summary>Every frame from the GameManager.</summary>
@@ -495,8 +419,29 @@ namespace QuestSaber.Environment
             RenderSettings.ambientEquatorColor = Color.black;
             RenderSettings.ambientGroundColor = Color.black;
             RenderSettings.ambientIntensity = 0f;
+            // The FALLBACK reflection too: the platform shaders (and any lit material) mirrored the
+            // main scene's default grey-blue sky (unity_SpecCube0), which made the whole stage look
+            // almost white even with all lights off. Black cubemap + intensity 0 = nothing.
+            // There is no reflection probe on purpose: under URP 17 these CG shaders never see a
+            // probe (only this default), and a live probe re-rendered the stage every frame for it.
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+            RenderSettings.customReflectionTexture = BlackCubemap;
+            RenderSettings.reflectionIntensity = 0f;
             // Recomputes the SH ambient probe that the shaders read (unity_Ambient*).
             DynamicGI.UpdateEnvironment();
+        }
+
+        private static Cubemap _blackCubemap;
+        private static Cubemap BlackCubemap
+        {
+            get
+            {
+                if (_blackCubemap != null) return _blackCubemap;
+                _blackCubemap = new Cubemap(1, TextureFormat.RGBA32, false) { name = "BlackReflection" };
+                for (int f = 0; f < 6; f++) _blackCubemap.SetPixel((CubemapFace)f, 0, 0, Color.black);
+                _blackCubemap.Apply(false, true);
+                return _blackCubemap;
+            }
         }
 
         // ==================================================================
@@ -520,11 +465,11 @@ namespace QuestSaber.Environment
             _captureCamera.allowMSAA = false;
             _captureCamera.depthTextureMode = DepthTextureMode.None;
             // ArcViewer 1:1: the capture photographs ONLY the glow layer (the large
-            // soft laser glow quads). Without a mask the ENTIRE scene (notes,
-            // walls, structure) ended up in the fog texture - cost without benefit and wrong look.
-            // GLOW (11) + SABERS (8). The sabers belong in the reflection: in Beat Saber
-            // the floor lights up under the blades. Notes (7) and walls (9) stay out -
-            // they would smear a solid block of colour into the fog and hide the lasers.
+            // soft laser glow quads) plus the sabers. Without a mask the ENTIRE scene
+            // (notes, walls, structure) ended up in the fog texture - cost without benefit
+            // and wrong look. The sabers belong in the reflection: in Beat Saber the floor
+            // lights up under the blades. Notes (7) and walls (9) stay out - they would
+            // smear a solid block of colour into the fog and hide the lasers.
             _captureCamera.cullingMask = (1 << LightGlowLayer) | (1 << GameConfig.SaberLayer);
 
             var data = _captureCamera.GetUniversalAdditionalCameraData();
@@ -532,70 +477,6 @@ namespace QuestSaber.Environment
             {
                 data.allowXRRendering = false;   // mono, helper camera
                 data.renderPostProcessing = false;
-            }
-        }
-
-        // ==================================================================
-        // Reflection probe - Beat Saber look (dump: `BakedReflectionProbe`).
-        // Realtime probe, but ViaScripting + rendered ONCE per environment load
-        // (128 px, only the static stage) - the performant VR path instead of SSR. The
-        // floor shader samples `unity_SpecCube0` (URP GlobalIllumination.hlsl).
-        // ==================================================================
-        private void EnsureReflectionProbe()
-        {
-            if (_reflectionProbe != null) return;
-            try
-            {
-                var go = new GameObject("[Reflection Probe]");
-                // Child of the stage root: pose AND size follow the room (size 160x80x160
-                // and center (0,12,0) are local, scaled with roomScale).
-                go.transform.SetParent(_root, false);
-                go.transform.localPosition = Vector3.zero;
-                go.transform.localRotation = Quaternion.identity;
-                go.transform.localScale = Vector3.one;
-                var probe = go.AddComponent<ReflectionProbe>();
-                probe.mode = ReflectionProbeMode.Realtime;
-                probe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
-                probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
-                probe.resolution = 128;
-                probe.cullingMask = ReflectionCullingMask;
-                probe.size = new Vector3(160f, 80f, 160f);
-                probe.center = new Vector3(0f, 12f, 0f);
-                probe.nearClipPlane = 0.1f;
-                probe.farClipPlane = 400f;
-                probe.intensity = 1f;
-                probe.enabled = false;
-                _reflectionProbe = probe;
-            }
-            catch (Exception ex)
-            {
-                // No game break: without a probe the floor keeps the fake bloomfog gloss.
-                _reflectionProbe = null;
-                Debug.LogWarning("[QuestSaber] Reflection probe could not be created: " + ex.Message);
-            }
-        }
-
-        /// <summary>Renders the reflection probe once (after the environment load).</summary>
-        private void RefreshReflectionProbe()
-        {
-            if (_reflectionProbe == null || !_reflectionProbe.enabled) return;
-            try
-            {
-                if (_root != null)
-                {
-                    // The probe hangs as a child on the room root and is thus already at the
-                    // stage pose/scale. Set trackers so that TrackReflectionProbe does not
-                    // immediately trigger the freshly rendered reflection again.
-                    _probeAnchorPos = _root.position;
-                    _probeAnchorRot = _root.rotation;
-                    _probeAnchorScale = _root.lossyScale;
-                    _probeAnchorValid = true;
-                }
-                _reflectionProbe.RenderProbe();
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[QuestSaber] Reflection probe: render failed: " + ex.Message);
             }
         }
 
@@ -670,9 +551,10 @@ namespace QuestSaber.Environment
             // NOTHING. Capture height and stage scale together (both under the room root).
             var vp = _captureCamera.projectionMatrix * _captureCamera.worldToCameraMatrix;
             Shader.SetGlobalMatrix("_BloomfogCaptureVP", vp);
-            // Rotation world->capture (normal projection for the reflection offset).
-            Shader.SetGlobalMatrix("_BloomfogCaptureRP",
-                Matrix4x4.TRS(Vector3.zero, _root.rotation, Vector3.one));
+            // View of the same capture: the platform shaders shift the fake reflection along the
+            // normal in THIS space (never UNITY_MATRIX_V = the eye, which made reflections slide
+            // when the head or the room turned against the stage).
+            Shader.SetGlobalMatrix("_BloomfogCaptureV", _captureCamera.worldToCameraMatrix);
         }
 
         /// <summary>Toggles ALL renderers under the EnvironmentDirector (passthrough safety).</summary>
@@ -752,7 +634,7 @@ namespace QuestSaber.Environment
             ForceBlackAmbient();
             LogHierarchyOrphans();
             EnvironmentLightManager.UpdateLightParameters();
-            RefreshReflectionProbe();
+            _seeThroughSettled = false;   // a freshly loaded stage must be switched off in see-through too
             Debug.Log($"[QuestSaber] Environment loaded: {environmentName}.");
             _loadingEnvironment = null;
             _loadRoutine = null;
@@ -834,49 +716,8 @@ namespace QuestSaber.Environment
         }
 
         // ==================================================================
-        // Camera + post-processing (bloom + grading) - only in Default/Animated
+        // Camera
         // ==================================================================
-        private void EnsurePostFx()
-        {
-            if (_postVolume != null) return;
-
-            var go = new GameObject("[Environment PostFX]");
-            go.transform.SetParent(transform, false);
-            _postVolume = go.AddComponent<Volume>();
-            _postVolume.isGlobal = true;
-            _postVolume.priority = 100f;
-            _postVolume.weight = 0f;
-
-            // PostProcessProfile 1:1 from ArcViewer (Assets/Rendering/PostProcessProfile.asset):
-            // Bloom threshold 1.0 (ONLY the overdriven lasers/glows glow - the HDR boost
-            // comes from EnvironmentLightManager.LightEmission 6.5), intensity 1.5,
-            // very tight scatter 0.1 (small hard halos), 4 instead of 6 iterations.
-            // Tonemapping remains ABSENT (ArcViewer: None) - HDR values roll off unclamped.
-            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
-            var bloom = profile.Add<Bloom>(true);
-            bloom.intensity.Override(1.5f);
-            bloom.threshold.Override(1.0f);
-            bloom.scatter.Override(0.1f);
-            bloom.maxIterations.Override(4); // ArcViewer: compact blur chain (URP 14: maxIterations instead of skipIterations)
-            bloom.highQualityFiltering.Override(false);
-
-            // Color grading like ArcViewer: dark shadows, slightly pulled highlights,
-            // minimal gamma lift - makes the neon colors "pop".
-            var smh = profile.Add<ShadowsMidtonesHighlights>(true);
-            smh.shadows.Override(new Vector4(1f, 1f, 1f, -0.3937f));
-            smh.midtones.Override(new Vector4(1f, 1f, 1f, 0f));
-            smh.highlights.Override(new Vector4(1f, 1f, 1f, -0.1575f));
-            smh.shadowsStart.Override(0f);
-            smh.shadowsEnd.Override(0.15f);
-            var lgg = profile.Add<LiftGammaGain>(true);
-            lgg.gamma.Override(new Vector4(1f, 1f, 1f, 0.0591f));
-
-            var vignette = profile.Add<Vignette>(true);
-            vignette.intensity.Override(0.25f);
-            vignette.smoothness.Override(0.4f);
-            _postVolume.profile = profile;
-        }
-
         private void FindCamera()
         {
             if (_camera != null) return;
@@ -884,13 +725,16 @@ namespace QuestSaber.Environment
             if (_camera == null) _camera = FindAnyObjectByType<Camera>(FindObjectsInactive.Include);
         }
 
-        private void SetPostProcessing(bool on)
+        /// <summary>No screen post-processing on the main camera. The ArcViewer bloom + grading +
+        /// vignette sat on top of the bloomfog glow: with HDR it washed the whole stage out to
+        /// white, and a vignette darkens the edge of each eye in VR. The glow comes only from the
+        /// bloomfog (like Beat Saber on Quest), which also saves full-screen passes at 120 Hz.</summary>
+        private void DisablePostProcessing()
         {
-            if (_postVolume != null) _postVolume.weight = on ? 1f : 0f;
             FindCamera();
             if (_camera == null) return;
             var data = _camera.GetUniversalAdditionalCameraData();
-            if (data != null) data.renderPostProcessing = on;
+            if (data != null) data.renderPostProcessing = false;
         }
 
         // Passthrough needs a transparent background (Meta requirement, see MetaSeeThrough).
@@ -903,13 +747,10 @@ namespace QuestSaber.Environment
                 ? EnvironmentLightManager.CurrentBackground
                 : new Color(0f, 0f, 0f, 0f);
 
-            // HDR follows the background mode. The ArcViewer look (Bloomfog, neon, emissive
-            // materials) is authored for an HDR pipeline - the original MrSaber renderer had
-            // m_SupportsHDR = 1 - so the opaque environment renders with HDR again. Passthrough
-            // stays LDR: there the camera must keep a real ALPHA channel (HDR buffers are
-            // R11G11B10/RGBA16F and Meta needs a solid alpha 0 background), and it also saves
-            // bandwidth exactly where the environment is not visible.
-            _camera.allowHDR = opaque;
+            // LDR main camera: without post-processing an HDR buffer only costs bandwidth (the
+            // output clamps the same), and passthrough needs it off anyway (alpha 0 background).
+            // HDR stays on for the bloomfog capture camera, which needs the overdriven lasers.
+            _camera.allowHDR = false;
         }
     }
 }

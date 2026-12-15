@@ -59,6 +59,36 @@ namespace QuestSaber.EditorTools
             Build(exitWhenDone: false);
         }
 
+        /// <summary>The shared app icon (Assets/Branding/AppIcon.png, same for QuestSaber and MrSaber) in every
+        /// Android icon slot: Android ignores the default icon once its own slots exist, which kept Unity's icon.</summary>
+        private static void ApplyAppIcon()
+        {
+            const string path = "Assets/Branding/AppIcon.png";
+            var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (imp == null) { Debug.LogWarning("[Build] App icon missing: " + path); return; }
+            if (imp.mipmapEnabled || imp.textureCompression != TextureImporterCompression.Uncompressed)
+            {
+                imp.textureType = TextureImporterType.Default;
+                imp.mipmapEnabled = false;
+                imp.textureCompression = TextureImporterCompression.Uncompressed;
+                imp.maxTextureSize = 1024;
+                imp.SaveAndReimport();
+            }
+            var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            var fg = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Branding/AppIconForeground.png");
+            if (icon == null) return;
+            PlayerSettings.SetIcons(UnityEditor.Build.NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+            var android = UnityEditor.Build.NamedBuildTarget.Android;
+            foreach (var kind in PlayerSettings.GetSupportedIconKinds(android))
+            {
+                var icons = PlayerSettings.GetPlatformIcons(android, kind);
+                foreach (var ic in icons)
+                    if (ic.maxLayerCount > 1) ic.SetTextures(icon, fg != null ? fg : icon);   // adaptive: background + empty foreground
+                    else ic.SetTexture(icon);
+                PlayerSettings.SetPlatformIcons(android, kind, icons);
+            }
+        }
+
         /// <summary>
         /// Headless entry point for <c>-executeMethod</c>. Exits the Unity process
         /// with a proper exit code so CI can detect failure.
@@ -94,6 +124,7 @@ namespace QuestSaber.EditorTools
                 // Refuse to build when a "Fix All"/"Apply All" in the Meta XR Project
                 // Validation has silently rewritten critical settings.
                 VerifyCriticalProjectState();
+                ApplyAppIcon();
 
                 Directory.CreateDirectory(OutputDir);
                 string apk = ApkPath();
@@ -145,6 +176,72 @@ namespace QuestSaber.EditorTools
                 Debug.LogError("[Build] Exception: " + ex);
                 if (exitWhenDone) EditorApplication.Exit(1);
             }
+        }
+
+        /// <summary>
+        /// The VR look rules that earlier rounds kept losing (each time desktop ArcViewer parts were
+        /// copied back in). A build with any of them broken is refused, whoever made the change:
+        ///  - the glow buffer comes from a ROOM-FIXED capture camera, so every shader must find its
+        ///    fog/reflection sample through the capture matrices (_BloomfogCaptureVP / _BloomfogCaptureV),
+        ///    never through the eye (screen position, UNITY_MATRIX_V) - otherwise glow and reflections
+        ///    sit in the wrong place and slide when the head or the room (stick) turns;
+        ///  - no screen post-processing on the main camera (bloom washed the stage out to white);
+        ///  - stage surfaces have no own colour (no base colour in the platform shaders), ambient stays black;
+        ///  - HDR in the pipeline (the capture camera needs the overdriven lasers); the glow pass reads
+        ///    activeColorTexture with an intermediate texture (else the HDR capture and the glow stay black).
+        /// </summary>
+        private static void VerifyVrLook(List<string> problems, List<string> ok)
+        {
+            string Code(string path)
+            {
+                if (!File.Exists(path)) { problems.Add("VR look: file missing: " + path); return ""; }
+                string s = File.ReadAllText(path);
+                s = System.Text.RegularExpressions.Regex.Replace(s, @"/\*.*?\*/", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+                return System.Text.RegularExpressions.Regex.Replace(s, @"//[^\n]*", "");
+            }
+            int before = problems.Count;
+            string shaders = Path.Combine(Application.dataPath, "ArcViewerEnvironment", "Shaders");
+            string fog = Code(Path.Combine(shaders, "BloomFog.cginc"));
+            if (!fog.Contains("GetFogCoord(float3 worldPos)") || !fog.Contains("mul(_BloomfogCaptureVP"))
+                problems.Add("VR look: BloomFog.cginc no longer projects through _BloomfogCaptureVP (desktop ArcViewer version?).");
+            if (!fog.Contains("uniform float4x4 _BloomfogCaptureV;"))
+                problems.Add("VR look: BloomFog.cginc lacks _BloomfogCaptureV (stage-locked reflection space).");
+            if (!fog.Contains("clip.w <= 0.0001"))
+                problems.Add("VR look: BloomFog.cginc lost the behind-the-capture-camera guard.");
+            foreach (string f in Directory.GetFiles(shaders, "*.shader"))
+            {
+                string s = Code(f);
+                if (s.Contains("UNITY_MATRIX_V") || (s.Contains("_BloomfogTex") && s.Contains("ComputeScreenPos") && !s.Contains("BloomFog.cginc")))
+                    problems.Add("VR look: " + Path.GetFileName(f) + " samples the glow through the eye (UNITY_MATRIX_V / screen position).");
+            }
+            foreach (string f in new[] { "PlatformShader.shader", "DiffusePlatformShader.shader" })
+                if (!Code(Path.Combine(shaders, f)).Contains("_BloomfogCaptureV"))
+                    problems.Add("VR look: " + f + " does not shift its reflection in the capture view (_BloomfogCaptureV).");
+
+            string bloomfog = Code(Path.Combine(Application.dataPath, "Bloomfog", "Bloomfog.cs"));
+            if (bloomfog.Contains("resourceData.cameraColor"))
+                problems.Add("VR look: Bloomfog reads resourceData.cameraColor - invalid when the HDR capture renders straight into its target (glow silently gone).");
+            if (!bloomfog.Contains("requiresIntermediateTexture = true"))
+                problems.Add("VR look: the Bloomfog pass no longer requests an intermediate texture - the HDR capture and the glow render black.");
+            string director = Code(Path.Combine(Application.dataPath, "Scripts", "BeatSaber", "Environment", "EnvironmentDirector.cs"));
+            if (director.Contains("AddComponent<Volume>") || director.Contains("renderPostProcessing = on") || director.Contains("renderPostProcessing = true"))
+                problems.Add("VR look: EnvironmentDirector turns screen post-processing on again (it washed the stage out).");
+            if (!director.Contains("\"_BloomfogCaptureV\""))
+                problems.Add("VR look: EnvironmentDirector does not publish _BloomfogCaptureV.");
+            if (!director.Contains("ForceBlackAmbient()"))
+                problems.Add("VR look: EnvironmentDirector no longer forces black ambient.");
+
+            foreach (string f in new[] { "PlatformShader.shader", "DiffusePlatformShader.shader" })
+                if (Code(Path.Combine(shaders, f)).Contains("_BaseColor"))
+                    problems.Add("VR look: " + f + " adds an own base colour again (stage surfaces must only show reflected light).");
+
+            var urp = UnityEngine.Rendering.GraphicsSettings.defaultRenderPipeline as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
+            if (QualitySettings.renderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset q) urp = q;
+            if (urp == null || !urp.supportsHDR)
+                problems.Add("VR look: the URP asset has HDR off (the bloomfog capture needs the overdriven lasers).");
+
+            if (problems.Count == before)
+                ok.Add("VR look rules (capture-space glow/reflections, glow pass intermediate, no main-camera post, black stage, HDR)");
         }
 
         /// <summary>
@@ -282,6 +379,8 @@ namespace QuestSaber.EditorTools
             if (File.Exists(Path.Combine(Application.dataPath, "Resources", "OVROverlayCanvasSettings.asset")))
                 Debug.LogWarning("[Build] Assets/Resources/OVROverlayCanvasSettings.asset exists - created by " +
                                  "Meta's project validation, not part of the tested build.");
+
+            VerifyVrLook(problems, ok);
 
             if (problems.Count > 0)
             {

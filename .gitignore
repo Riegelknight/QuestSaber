@@ -91,3 +91,14 @@ desktop.ini
 *.bak
 *.orig
 *.rej
+
+# Lokaler OpenCode-Chatverlauf (nicht fürs Release/Git)
+/_OpenCode-Chatverlauf/
+
+# Headless-Build-Logs (build_apk.ps1) - nur lokal
+/_buildlogs/
+
+# Einmaliger Backup-Patch des Meta-GUID-Churns (08.11.2026) - nicht anwenden,
+# er würde die von Szenen/Prefabs referenzierten Asset-GUIDs brechen.
+/_backup_meta_churn_*.patch
+/_agent/

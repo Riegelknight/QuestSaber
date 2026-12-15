@@ -1,3 +1,10 @@
+// ==============================================================================
+//  TextureLaserShader - textured glowing surfaces.
+// ==============================================================================
+//  Round 09.10: reset to the ArcViewer ORIGINAL state (1:1 port) - the
+//  textured glowing surfaces (logos/windows) now also read the Bloomfog
+//  texture. Previously pure emission without fog (dull). Property names identical.
+// ==============================================================================
 Shader "Custom/TextureLaserShader"
 {
     Properties
@@ -17,7 +24,7 @@ Shader "Custom/TextureLaserShader"
             "Queue" = "Transparent"
             "RenderType"="Transparent"
         }
-        
+
         LOD 100
         Blend SrcAlpha One
         ZWrite Off
@@ -59,6 +66,7 @@ Shader "Custom/TextureLaserShader"
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
 
                 BLOOM_FOG_INITIALIZE_VERT(o, v.vertex);
+                o.fogCoord = 0; // is determined in the fragment from screenPos (init. against shader warning)
                 return o;
             }
 

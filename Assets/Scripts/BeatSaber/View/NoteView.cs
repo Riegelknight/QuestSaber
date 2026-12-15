@@ -88,6 +88,10 @@ namespace QuestSaber
         /// so that chain links have exactly the same look.</summary>
         public static Material BodyMaterialRed { get { EnsureAssetsLoaded(); return _redBody; } }
         public static Material BodyMaterialBlue { get { EnsureAssetsLoaded(); return _blueBody; } }
+        /// <summary>Body + baked arrow mesh and the arrow materials (editor VisualProbe renders real notes).</summary>
+        public static Mesh CachedBodyMeshArrowed { get { EnsureAssetsLoaded(); return _bodyMeshArrowed; } }
+        public static Material ArrowMaterialRed { get { EnsureAssetsLoaded(); return _arrowRed; } }
+        public static Material ArrowMaterialBlue { get { EnsureAssetsLoaded(); return _arrowBlue; } }
 
         /// <summary>White circle marker of the dot notes (direction 8/9), child of the note.</summary>
         public void AttachDot(Transform dot) => _dot = dot;

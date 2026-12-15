@@ -1,0 +1,45 @@
+name: Build Quest APK
+
+on:
+  # Nur manuell (Actions -> "Build Quest APK" -> Run workflow). Bewusst KEIN
+  # `push`-Trigger: der Workflow braucht das Repository-Secret UNITY_LICENSE und
+  # wuerde sonst bei jedem Push auf den Branch fehlschlagen. Der regulaere Weg
+  # ist lokal `build_apk.ps1`.
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Android (Quest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout (LFS)
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Cache Library
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-Android-${{ hashFiles('Packages/manifest.json', 'ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: Library-Android-
+
+      - name: Build APK with Unity
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        with:
+          unityVersion: 6000.6.5f1
+          targetPlatform: Android
+          buildMethod: QuestSaber.EditorTools.BuildAndroid.PerformBuild
+          buildName: QuestSaber
+          androidExportType: androidPackage
+          versioning: None
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuestSaber-apk
+          path: build/**/*.apk
+          if-no-files-found: error
