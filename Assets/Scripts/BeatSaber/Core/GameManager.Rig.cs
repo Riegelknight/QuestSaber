@@ -328,8 +328,9 @@ namespace QuestSaber
                 p.SetValue(target, Enum.Parse(p.PropertyType, want));
                 return true;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                Debug.LogWarning("[QuestSaber] Pose update mode not set: " + ex.Message);
                 return false;
             }
         }

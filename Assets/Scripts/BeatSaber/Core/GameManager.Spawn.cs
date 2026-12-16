@@ -75,11 +75,24 @@ namespace QuestSaber
 
             Phase = GamePhase.Boot;
             if (_audioLoad != null) StopCoroutine(_audioLoad);
-            _audioLoad = StartCoroutine(_audio.PlaySong(_current, () =>
+            _audioLoad = StartCoroutine(_audio.PlaySong(_current, ok =>
             {
                 _audioLoad = null;
-                Phase = GamePhase.Playing;
+                if (!ok)
+                {
+                    // No audio = no clock: never "play" silently. Back to the menu to pick another song.
+                    DebugLogFile.Mark("song audio failed: '" + (_current != null ? _current.AudioPath : "-") + "'");
+                    if (Phase != GamePhase.Menu) OpenMenu(_menuSide != 0 ? _menuSide : 1);
+                    return;
+                }
                 _songEnded = false;
+                if (Phase == GamePhase.Menu)
+                {
+                    // Loaded while the menu is open: the song waits paused behind it and starts on close.
+                    _phaseBeforeMenu = GamePhase.Playing;
+                    Time.timeScale = 0f;
+                }
+                else Phase = GamePhase.Playing;
                 UpdateHud();
             }));
         }

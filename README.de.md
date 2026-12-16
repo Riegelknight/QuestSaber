@@ -13,7 +13,7 @@ https://youtu.be/XaOJp0y6dqE
 *Hinweis: Kein Entwicklermodus, keine Online-Verbindung, kein SideQuest und keine Grenzen-/Play-Bereich-Einrichtung nötig.*
 
 1. Die APK im Browser der Brille herunterladen oder in den **Download**-Ordner der Brille kopieren: <https://github.com/Riegelknight/QuestSaber/releases/latest>
-2. Im **Download**-Ordner auf die drei Punkte (...) neben `QuestSaber-apk12.apk` tippen → *Öffnen mit* → **Paketinstallation**.
+2. Im **Download**-Ordner auf die drei Punkte (...) neben `QuestSaber-apk13.apk` tippen → *Öffnen mit* → **Paketinstallation**.
 3. Das Spiel erscheint nun in deiner Bibliothek → Menü → unter **Unbekannte Quellen**.
 
 Demo-Lied: „Death to Disco“ von Freeek
@@ -62,7 +62,7 @@ Nach der Installation können Sie Ihre Quest jederzeit mit dem PC verbinden. **E
 
 1. **Unity 6000.6.5f1** (Unity 6.6) mit Android Build Support – Unitys **Mixed-Reality**-Template (`com.unity.template.mixedreality`) — <https://unity.com/releases/editor/archive>
 2. `Packages/manifest.json` → Version des **Meta XR SDK** prüfen (`com.meta.xr.sdk.all`, `207.0.0`)
-3. Bundle `apk12` (Code `14`), Paket-ID `com.questsaber.questsaber`, Min-/Target-SDK 34, ARM64, IL2CPP
+3. Bundle `apk13` (code `15`), Paket-ID `com.questsaber.questsaber`, Min-/Target-SDK 34, ARM64, IL2CPP
 4. Bauen: Menü **`QuestSaber > Build Android APK`** → `Builds\QuestSaber-<Version>.apk` (ältere APKs wandern nach `Builds\archive\`). Der Build bricht ab, bevor er kompiliert, wenn eine Umgebungs-Szene in den Build Settings fehlt oder wenn Meta XRs *Project Validation* die kritischen Player-Settings still umgeschrieben hat – **dort niemals „Fix All“ / „Apply All“ drücken**.
 
 ### Code-Logiken

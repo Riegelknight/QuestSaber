@@ -173,7 +173,7 @@ namespace QuestSaber
         }
 
         /// <summary>Loads and starts a song (audio layer with its offset).</summary>
-        public IEnumerator PlaySong(SongMeta meta, Action onLoaded)
+        public IEnumerator PlaySong(SongMeta meta, Action<bool> onLoaded)
         {
             _music.Stop();
             _music.clip = null;
@@ -184,9 +184,11 @@ namespace QuestSaber
             _music.pitch = 1f;
             if (meta == null)
             {
-                onLoaded?.Invoke();
+                onLoaded?.Invoke(true);
                 yield break;
             }
+
+            bool ok = false;
 
             if (meta.IsDemo)
             {
@@ -195,6 +197,7 @@ namespace QuestSaber
                 {
                     _music.clip = clip;
                     BeginMusic();
+                    ok = true;
                 }
                 else
                 {
@@ -205,7 +208,7 @@ namespace QuestSaber
             {
                 AudioClip loaded = null;
                 using (var uwr = UnityEngine.Networking.UnityWebRequestMultimedia.GetAudioClip(
-                           ToFileUri(meta.AudioPath), UnityEngine.AudioType.OGGVORBIS))
+                           ToFileUri(meta.AudioPath), AudioTypeOf(meta.AudioPath)))
                 {
                     yield return uwr.SendWebRequest();
                     if (uwr.result == UnityEngine.Networking.UnityWebRequest.Result.Success)
@@ -213,6 +216,7 @@ namespace QuestSaber
                         loaded = UnityEngine.Networking.DownloadHandlerAudioClip.GetContent(uwr);
                         _music.clip = loaded;
                         BeginMusic();
+                        ok = loaded != null;
                     }
                     else
                     {
@@ -221,7 +225,16 @@ namespace QuestSaber
                 }
             }
 
-            onLoaded?.Invoke();
+            onLoaded?.Invoke(ok);
+        }
+
+        /// <summary>Decoder for the song file (.egg is OGG content, BeatSaver standard).</summary>
+        private static UnityEngine.AudioType AudioTypeOf(string path)
+        {
+            string ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
+            if (ext == ".wav") return UnityEngine.AudioType.WAV;
+            if (ext == ".mp3") return UnityEngine.AudioType.MPEG;
+            return UnityEngine.AudioType.OGGVORBIS;
         }
 
         /// <summary>Starts the music from position 0 (no seek/offset anymore).</summary>
@@ -241,7 +254,7 @@ namespace QuestSaber
         /// </summary>
         private void ApplyPlaybackState()
         {
-            if (_music == null) return;
+            if (_music == null || _music.clip == null) return;
             _music.pitch = _runRate;
             if (_paused || _runPaused)
             {

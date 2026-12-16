@@ -6,7 +6,7 @@ Ein Spiel, zwei Plattformen (wie QuestFPV/PicoFPV):
   PICO-eigen und vom Sync unberührt: `Assets/PicoPort` (PICO-Versionen von MetaSeeThrough/MetaHaptics/MetaPerformance,
   PicoPlatform, Build-Einstieg), `Assets/Scripts/PICO`, `Assets/Bloomfog` (URP-14-Renderpfad), Hauptszene, URP-Settings.
   Passt ein Sync-Patch nicht mehr, bricht das Skript ab und nennt ihn.
-- Beide APKs tragen dieselbe Version (QuestSaber-apk12 / MrSaber-apk12).
+- Beide APKs tragen dieselbe Version (QuestSaber-apk13 / MrSaber-apk13).
 
 ## Build (Wächter)
 - Der Nutzer startet einmal `Y:\Unity\WAECHTER.bat` (ein Wächter für QuestFPV, PicoFPV, QuestSaber, MrSaber; Builds nacheinander).

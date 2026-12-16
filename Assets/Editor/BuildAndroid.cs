@@ -575,17 +575,26 @@ namespace QuestSaber.EditorTools
                     CreateNoWindow = true
                 };
 
-                using (var p = System.Diagnostics.Process.Start(psi))
+                using (var p = new System.Diagnostics.Process { StartInfo = psi })
                 {
-                    // Read to end BEFORE WaitForExit: redirected pipes deadlock otherwise.
-                    string stdout = p.StandardOutput.ReadToEnd();
-                    string stderr = p.StandardError.ReadToEnd();
+                    // Both pipes are read asynchronously, so the timeout really works (a hung copy
+                    // cannot block the build) and a full stderr pipe cannot deadlock stdout.
+                    var outSb = new System.Text.StringBuilder();
+                    var errSb = new System.Text.StringBuilder();
+                    p.OutputDataReceived += (_, e) => { if (e.Data != null) lock (outSb) outSb.AppendLine(e.Data); };
+                    p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errSb) errSb.AppendLine(e.Data); };
+                    p.Start();
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
                     if (!p.WaitForExit(15 * 60 * 1000))
                     {
                         Debug.LogWarning("[Build] APK push to the headset timed out (15 min).");
                         try { p.Kill(); } catch { /* already gone */ }
                         return;
                     }
+                    p.WaitForExit();   // flushes the async readers
+                    string stdout = outSb.ToString();
+                    string stderr = errSb.ToString();
 
                     foreach (string line in stdout.Split('\n'))
                         if (line.Trim().Length > 0) Debug.Log("[Build] " + line.TrimEnd('\r'));

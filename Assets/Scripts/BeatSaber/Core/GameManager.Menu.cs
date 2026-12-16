@@ -40,11 +40,9 @@ namespace QuestSaber
             _menuSide = side;
             AutoRetractSabersForMenu(); // retract both sabers (only the cursor remains visible)
 
-            if (_phaseBeforeMenu == GamePhase.Playing)
-            {
-                _audio.PauseSong();
-                Time.timeScale = 0f;
-            }
+            // Always pause: a song still loading (Boot) must start paused behind the menu.
+            _audio.PauseSong();
+            if (_phaseBeforeMenu == GamePhase.Playing) Time.timeScale = 0f;
             // Release the Run-and-Play coupling for the menu duration (rate 1); the menu pause remains.
             if (_save.RunAndPlay) _audio.ClearRunPlay();
             SetSaberTrails(false); // otherwise the trail "paints" in the air with time frozen
@@ -88,7 +86,7 @@ namespace QuestSaber
                 return;
             }
 
-            if (_phaseBeforeMenu == GamePhase.Playing) _audio.ResumeSong();
+            _audio.ResumeSong();
             Phase = _phaseBeforeMenu == GamePhase.Boot ? GamePhase.Boot : GamePhase.Playing;
         }
 

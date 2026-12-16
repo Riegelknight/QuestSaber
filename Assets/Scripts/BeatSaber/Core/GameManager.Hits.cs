@@ -400,8 +400,14 @@ namespace QuestSaber
                 if (!device.isValid) return false;
                 return device.SendHapticImpulse(0u, amplitude, duration);
             }
-            catch { return false; }
+            catch (System.Exception ex)
+            {
+                if (!_hapticErrorLogged) { _hapticErrorLogged = true; Debug.LogWarning("[QuestSaber] Haptics failed: " + ex.Message); }
+                return false;
+            }
         }
+
+        private static bool _hapticErrorLogged;
 
         /// <summary>
         /// Mines (bombs): the STRONGEST main impulse (<see cref="GameConfig.HapticMineAmplitude"/>),

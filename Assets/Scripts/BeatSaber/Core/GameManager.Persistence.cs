@@ -170,7 +170,6 @@ namespace QuestSaber
         /// <summary>Write save data to disk NOW (regardless of the throttle).</summary>
         private void FlushSave()
         {
-            _savePending = false;
             _lastSaveTime = Time.unscaledTime;
             try
             {
@@ -179,7 +178,14 @@ namespace QuestSaber
                     Directory.CreateDirectory(GameConfig.SaveRootPath);
                     _saveDirReady = true;
                 }
-                File.WriteAllText(GameConfig.ProfilesPath, JsonUtility.ToJson(_save, false));
+                // Write a temp file and swap it in: an interrupted write (battery, app killed)
+                // never leaves a half-written profile file behind.
+                string path = GameConfig.ProfilesPath;
+                string tmp = path + ".tmp";
+                File.WriteAllText(tmp, JsonUtility.ToJson(_save, false));
+                if (File.Exists(path)) File.Replace(tmp, path, null);
+                else File.Move(tmp, path);
+                _savePending = false;   // only after success: a failed write is retried on the next save
             }
             catch (Exception ex)
             {
