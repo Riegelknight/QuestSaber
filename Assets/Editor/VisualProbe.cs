@@ -16,6 +16,7 @@
 //    5_fog.png        the blurred glow buffer itself
 //    6_capture_raw.png what the glow camera sees (HDR, tonemapped)
 //    7_notes.png      real notes (NoteView meshes + materials) in front of the player
+//    8_play.png       both sabers (SaberView) + notes + player platform, lights on; 9_play_dark.png lights off
 //  plus stats.txt (average / max brightness, lit share).
 //
 //  Headless (NO -nographics - a real GPU is required), started by the watcher:
@@ -38,7 +39,7 @@ namespace QuestSaber.EditorTools
 {
     public static class VisualProbe
     {
-        private const int Size = 512;
+        private const int Size = 1024;
         private const string OutRoot = "Logs/VisualProbe";
         // Same values as EnvironmentDirector
         private const float FogAttenuation = 1000f, FogOffset = 0f, FogHeight = 25f, FogStartY = -80f;
@@ -118,7 +119,7 @@ namespace QuestSaber.EditorTools
             var vd = view.GetUniversalAdditionalCameraData();
             vd.allowXRRendering = false;
             vd.renderPostProcessing = false;     // no post on the main camera (EnvironmentDirector)
-            var viewRt = new RenderTexture(Size, Size, 24, RenderTextureFormat.ARGB32);
+            var viewRt = new RenderTexture(Size, Size, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };   // device: MSAA 4x
             view.targetTexture = viewRt;
             view.aspect = 1f;
 
@@ -133,7 +134,7 @@ namespace QuestSaber.EditorTools
             cap.backgroundColor = Color.black;
             cap.allowHDR = true;
             cap.allowMSAA = false;
-            cap.cullingMask = (1 << LightGlowLayer) | (1 << GameConfig.SaberLayer);
+            cap.cullingMask = EnvironmentDirector.CaptureMask;
             cap.nearClipPlane = 0.05f;
             cap.farClipPlane = 1000f;
             var cd = cap.GetUniversalAdditionalCameraData();
@@ -147,6 +148,8 @@ namespace QuestSaber.EditorTools
             Bloomfog.Quality = 1;
 
             // Live reflection probe (EnvironmentDirector.EnsureReflectionProbe)
+            EnvironmentDirector.CreateGlowSky(root);   // same glow dome as the game
+            EnvironmentDirector.CreatePlayerPlatform(root);   // same player platform as the game
             var lights = SetupLights(log);
             int[] perLayer = new int[32];
             foreach (var r in UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include))
@@ -201,6 +204,25 @@ namespace QuestSaber.EditorTools
             }
             log.AppendLine("note mesh: " + (mesh != null ? mesh.name + " sub=" + mesh.subMeshCount : "null"));
             Shot("7_notes.png", eye, new Vector3(20f, 0f, 0f), 0f, true);
+
+            // Playing view: both sabers held in front, notes coming in (the blades light the stage near them)
+            var leftAnchor = new GameObject("[Probe Left Hand]").transform;
+            var rightAnchor = new GameObject("[Probe Right Hand]").transform;
+            leftAnchor.SetPositionAndRotation(new Vector3(-0.35f, 1.25f, 0.7f), Quaternion.Euler(-40f, -20f, 25f));
+            rightAnchor.SetPositionAndRotation(new Vector3(0.35f, 1.25f, 0.7f), Quaternion.Euler(-55f, 25f, -20f));
+            SaberView.Build(SaberSide.Left, leftAnchor, null, Red).PublishLight();
+            SaberView.Build(SaberSide.Right, rightAnchor, null, Blue).PublishLight();
+            // The open scene's hand rig (Meta pinch cursor) sits at the origin in the editor: hide it.
+            foreach (var r in UnityEngine.Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                if (r.name == "Pinch Visual") r.enabled = false;
+            log.AppendLine($"saber light L col={Shader.GetGlobalVector("_SaberLightColL")} base={Shader.GetGlobalVector("_SaberLightBaseL")} tip={Shader.GetGlobalVector("_SaberLightTipL")}");
+            Shot("8_play.png", eye, new Vector3(15f, 0f, 0f), 0f, true);
+            Shot("9_play_dark.png", eye, new Vector3(15f, 0f, 0f), 0f, false);
+            Shot("10_saber_floor.png", eye, new Vector3(55f, 0f, 0f), 0f, false);
+            SaberView.ClearLight(SaberSide.Left);
+            SaberView.ClearLight(SaberSide.Right);
+            UnityEngine.Object.DestroyImmediate(leftAnchor.gameObject);
+            UnityEngine.Object.DestroyImmediate(rightAnchor.gameObject);
             UnityEngine.Object.DestroyImmediate(notes.gameObject);
             log.AppendLine($"capture fov={cap.fieldOfView:0}");
         }

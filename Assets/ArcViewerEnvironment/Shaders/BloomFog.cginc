@@ -17,6 +17,29 @@ uniform float4x4 _BloomfogCaptureVP;
 // eye) made them slide whenever the head or the room (stick rotation) turned against the stage.
 uniform float4x4 _BloomfogCaptureV;
 
+// Saber light (SaberView.PublishLight): each blade is a coloured line light (xyz = base / tip,
+// rgb = colour * extension). It lights only what is near the blade; a retracted, hidden or
+// disabled saber publishes black, so without lights the stage stays black.
+uniform float4 _SaberLightBaseL, _SaberLightTipL, _SaberLightColL;
+uniform float4 _SaberLightBaseR, _SaberLightTipR, _SaberLightColR;
+
+float3 SaberSegmentLight(float3 p, float3 n, float3 a, float3 b, float3 col)
+{
+    float3 ab = b - a;
+    float t = saturate(dot(p - a, ab) / max(dot(ab, ab), 1e-5));
+    float3 d = a + ab * t - p;
+    float dist2 = max(dot(d, d), 1e-4);
+    float facing = saturate(dot(n, d * rsqrt(dist2)) * 0.6 + 0.4);
+    float atten = saturate(1.0 - dist2 * 0.11) / (1.0 + dist2 * 2.5);   // gone after ~3 m
+    return col * (facing * atten);
+}
+
+float3 SaberLight(float3 p, float3 n)
+{
+    return SaberSegmentLight(p, n, _SaberLightBaseL.xyz, _SaberLightTipL.xyz, _SaberLightColL.rgb)
+         + SaberSegmentLight(p, n, _SaberLightBaseR.xyz, _SaberLightTipR.xyz, _SaberLightColR.rgb);
+}
+
 // Room metric of the EnvironmentDirector (parent-child on `_gameRoot`): fog band,
 // fog attenuation and capture follow the ROOM scaling/-position. At scale 1
 // and room Y 0 these values are neutral (exactly ArcViewer), at a different room the fog grows/

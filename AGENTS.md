@@ -6,7 +6,7 @@ Ein Spiel, zwei Plattformen (wie QuestFPV/PicoFPV):
   PICO-eigen und vom Sync unberührt: `Assets/PicoPort` (PICO-Versionen von MetaSeeThrough/MetaHaptics/MetaPerformance,
   PicoPlatform, Build-Einstieg), `Assets/Scripts/PICO`, `Assets/Bloomfog` (URP-14-Renderpfad), Hauptszene, URP-Settings.
   Passt ein Sync-Patch nicht mehr, bricht das Skript ab und nennt ihn.
-- Beide APKs tragen dieselbe Version (QuestSaber-apk8 / MrSaber-apk8).
+- Beide APKs tragen dieselbe Version (QuestSaber-apk12 / MrSaber-apk12).
 
 ## Build (Wächter)
 - Der Nutzer startet einmal `Y:\Unity\WAECHTER.bat` (ein Wächter für QuestFPV, PicoFPV, QuestSaber, MrSaber; Builds nacheinander).
@@ -18,10 +18,13 @@ Ein Spiel, zwei Plattformen (wie QuestFPV/PicoFPV):
 ## Look (Beat Saber) – feste Regeln, der Build prüft sie (BuildAndroid.VerifyVrLook)
 - Stage-Flächen haben keine eigene Farbe (kein _BaseColor in den Plattform-Shadern, Ambient schwarz): sichtbar
   nur über gespiegeltes Licht. Texturen (z. B. Linkin-Beton) zeigen sich nur, wo Licht hinfällt.
+- Glow-Capture sieht NUR die Stage-Lichter (Layer 11), nie Säbel oder Noten (sonst färben sie die ganze Stage). Säbel beleuchten nur nahe Flächen als Linienlicht (SaberView.PublishLight -> SaberLight() in BloomFog.cginc), eingefahren = aus.
 - Der Glow-Puffer kommt von einer RAUMFESTEN Capture-Kamera. Jeder Shader findet Glow und Spiegelung über
   `_BloomfogCaptureVP` / `_BloomfogCaptureV`, nie über das Auge (Bildschirmposition, UNITY_MATRIX_V).
   Sonst sitzen Glow/Spiegelung falsch und rutschen beim Kopf- oder Raumdrehen weg.
 - Keine ArcViewer-Desktop-Teile übernehmen (Shader, Post-Processing): ArcViewer ist kein VR.
+- Kein Stage-Objekt (Szene/Prefab) darf static sein: Static Batching friert es in Weltkoordinaten ein, dann
+  dreht es sich nicht mit dem Raum (Plattform/Track blieb stehen).
 - Kein Post-Processing auf der Hauptkamera (Bloom hat alles weiß überstrahlt), Hauptkamera LDR.
 - URP HDR an (nur die Capture-Kamera nutzt es). Keine Reflection Probe: unter URP 17 sehen die CG-Shader
   sie nicht (nur die Standard-Spiegelung), die Spiegelungen kommen allein aus dem Glow-Puffer.

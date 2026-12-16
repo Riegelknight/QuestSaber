@@ -146,6 +146,7 @@ Shader "Custom/PlatformShader"
                 // light source colors everything the same") and made the arena blink over the whole area. Color
                 // now comes exclusively via the (fake) reflection.
                 col.rgb += _LaserColor.rgb * _LaserColor.a * _ColorMult;
+                col.rgb += SaberLight(i.worldPos, worldNormal);   // light of the blades on nearby surfaces
 
                 // Bloomfog fog (near range -> soft glow fog)
                 BLOOM_HEIGHT_FOG_APPLY(i, col, _FogStartOffset, _FogScale, _FogHeightOffset, _FogHeightScale);

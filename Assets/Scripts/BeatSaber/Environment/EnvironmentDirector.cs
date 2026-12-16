@@ -39,6 +39,9 @@ namespace QuestSaber.Environment
         private const int BloomfogQuality = 1;
 
         private const float CaptureCamHeight = 2.0f;
+        /// <summary>What the glow capture photographs: ONLY the stage lights (layer 11). Sabers and notes
+        /// must not light the stage - with all lights off the stage stays completely black.</summary>
+        public const int CaptureMask = 1 << 11;
 
         /// <summary>Layer of the laser glow quads (ArcViewer "LightGlow") - the ONLY
         /// layer that the bloomfog capture photographs (like ArcViewer: capture mask
@@ -70,6 +73,8 @@ namespace QuestSaber.Environment
             var rootGo = new GameObject("[ArcViewer Environment]");
             rootGo.transform.SetParent(transform, false);
             _root = rootGo.transform;
+            CreateGlowSky(_root);
+            CreatePlayerPlatform(_root);
 
             // Pre-initialize globals so that no frame samples with a null matrix
             // (shader default would be 0 -> NaN UVs). Replaces every frame of UpdateCaptureMatrix.
@@ -445,6 +450,97 @@ namespace QuestSaber.Environment
         }
 
         // ==================================================================
+        // Glow sky
+        // ==================================================================
+        /// <summary>Radius of the glow dome around the stage (meters at room scale 1).</summary>
+        public const float GlowSkyRadius = 200f;
+
+        /// <summary>
+        /// The blurred glow also fills the empty space behind the stage (Beat Saber's bloom-fog haze
+        /// around the lasers; ArcViewer: BloomfogSkyboxQuad). Without it the background was plain black
+        /// and the lasers looked like thin hard lines. ArcViewer reads it by SCREEN position, which is
+        /// head-locked in VR: this dome under the stage root samples it through the room-fixed capture,
+        /// so the haze turns with the room like the rest of the stage. Public for the editor VisualProbe.
+        /// </summary>
+        public static GameObject CreateGlowSky(Transform stageRoot)
+        {
+            var shader = Resources.Load<Shader>("QuestSaber/BloomfogSky");
+            if (shader == null)
+            {
+                Debug.LogWarning("[QuestSaber] Glow sky shader missing (Resources/QuestSaber/BloomfogSky).");
+                return null;
+            }
+            var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            go.name = "[Glow Sky]";
+            var collider = go.GetComponent<Collider>();
+            if (Application.isPlaying) Destroy(collider); else DestroyImmediate(collider);
+            go.layer = 0;   // never in the glow capture (layers 11/8): no feedback
+            go.transform.SetParent(stageRoot, false);
+            go.transform.localScale = Vector3.one * (GlowSkyRadius * 2f);
+            var renderer = go.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = new Material(shader) { name = "GlowSky" };
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            return go;
+        }
+
+        /// <summary>
+        /// The platform the player stands on (ArcViewer's PlayerPlatform from its main scene, which the
+        /// stage scenes do not contain - so far there was nothing under the player): a 3 x 2 m slab with
+        /// the stage's reflective platform shader (black, only reflected light) and four white edge
+        /// strips. Sits under the player (0.3 m behind the hit zone), top at floor height, turns with
+        /// the room. Public for the editor VisualProbe.
+        /// </summary>
+        public static GameObject CreatePlayerPlatform(Transform stageRoot)
+        {
+            var root = new GameObject("[Player Platform]");
+            root.transform.SetParent(stageRoot, false);
+            root.transform.localPosition = new Vector3(0f, 0f, -GameConfig.PlayerDistanceBehindZone);
+
+            var shader = Shader.Find("Custom/PlatformShader");
+            if (shader != null)
+            {
+                var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                body.name = "PlatformBody";
+                var col = body.GetComponent<Collider>();
+                if (Application.isPlaying) Destroy(col); else DestroyImmediate(col);
+                body.transform.SetParent(root.transform, false);
+                body.transform.localPosition = new Vector3(0f, -0.025f, 0f);
+                body.transform.localScale = new Vector3(3f, 0.05f, 2f);
+                var mat = new Material(shader) { name = "PlayerPlatform" };   // values of ArcViewer's Platform.mat
+                mat.SetFloat("_ReflectionStrength", 1.3f);
+                mat.SetFloat("_AmbientStrength", 0.2f);
+                var mr = body.GetComponent<MeshRenderer>();
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+
+            var unlit = Shader.Find("Universal Render Pipeline/Unlit");
+            if (unlit != null)
+            {
+                var edgeMat = new Material(unlit) { name = "PlayerPlatformEdge" };
+                edgeMat.SetColor("_BaseColor", Color.white);
+                // (position x/z, scale x/y) of ArcViewer's four glow edges (quads lying flat)
+                var edges = new[] { (-1.49f, 0f, 0.02f, 2f), (1.49f, 0f, 0.02f, 2f), (0f, 0.99f, 3f, 0.02f), (0f, -0.99f, 3f, 0.02f) };
+                foreach (var (x, z, sx, sy) in edges)
+                {
+                    var e = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                    e.name = "GlowEdge";
+                    var c = e.GetComponent<Collider>();
+                    if (Application.isPlaying) Destroy(c); else DestroyImmediate(c);
+                    e.transform.SetParent(root.transform, false);
+                    e.transform.localPosition = new Vector3(x, 0.001f, z);
+                    e.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                    e.transform.localScale = new Vector3(sx, sy, 1f);
+                    var r = e.GetComponent<MeshRenderer>();
+                    r.sharedMaterial = edgeMat;
+                    r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
+            }
+            return root;
+        }
+
+        // ==================================================================
         // Bloomfog capture camera
         // ==================================================================
         private void EnsureCaptureCamera()
@@ -470,7 +566,7 @@ namespace QuestSaber.Environment
             // and wrong look. The sabers belong in the reflection: in Beat Saber the floor
             // lights up under the blades. Notes (7) and walls (9) stay out - they would
             // smear a solid block of colour into the fog and hide the lasers.
-            _captureCamera.cullingMask = (1 << LightGlowLayer) | (1 << GameConfig.SaberLayer);
+            _captureCamera.cullingMask = CaptureMask;
 
             var data = _captureCamera.GetUniversalAdditionalCameraData();
             if (data != null)
@@ -508,6 +604,9 @@ namespace QuestSaber.Environment
 
             EnsureCaptureCamera();
             FindCamera();
+            // The glow dome must lie inside the far plane (only ever raised, never lowered).
+            if (_camera != null && _camera.farClipPlane < GlowSkyRadius * 1.5f)
+                _camera.farClipPlane = GlowSkyRadius * 1.5f;
             if (_captureTexture == null && _camera != null)
             {
                 // Size like ArcViewer: reference height x aspect ratio of the main camera.

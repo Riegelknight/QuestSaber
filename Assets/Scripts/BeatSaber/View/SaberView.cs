@@ -32,6 +32,13 @@ namespace QuestSaber
         public Vector3 BladeClashTipLocal { get; private set; }
 
         private MeshRenderer _bladeRenderer;
+        private Color _lightColor;
+
+        private static readonly int[] LightBaseIds = { Shader.PropertyToID("_SaberLightBaseL"), Shader.PropertyToID("_SaberLightBaseR") };
+        private static readonly int[] LightTipIds = { Shader.PropertyToID("_SaberLightTipL"), Shader.PropertyToID("_SaberLightTipR") };
+        private static readonly int[] LightColIds = { Shader.PropertyToID("_SaberLightColL"), Shader.PropertyToID("_SaberLightColR") };
+        /// <summary>Strength of the blade light on nearby stage surfaces.</summary>
+        private const float LightIntensity = 1.5f;
         private Transform _extendPivot;
         private SaberTrail _trail;
 
@@ -237,6 +244,7 @@ namespace QuestSaber
 
             var view = go.AddComponent<SaberView>();
             view.Side = side;
+            view._lightColor = glowColor;
             view._baseScale = go.transform.localScale;
             view.ApplyMount();
 
@@ -359,9 +367,30 @@ namespace QuestSaber
             AnimateRetract();
         }
 
+        /// <summary>Publishes the blade as a line light for the stage shaders (scaled by the extension).</summary>
+        public void PublishLight()
+        {
+            int i = (int)Side;
+            float ext = _bladeRenderer != null && _bladeRenderer.enabled && _extendPivot != null ? _extendPivot.localScale.y : 0f;
+            Shader.SetGlobalVector(LightBaseIds[i], BaseTrans.position);
+            Shader.SetGlobalVector(LightTipIds[i], Vector3.Lerp(BaseTrans.position, Tip.position, ext));
+            Shader.SetGlobalVector(LightColIds[i], (Vector4)(_lightColor * (LightIntensity * ext)));
+        }
+
+        public static void ClearLight(SaberSide side)
+        {
+            Shader.SetGlobalVector(LightColIds[(int)side], Vector4.zero);
+        }
+
+        private void OnDisable()
+        {
+            ClearLight(Side);
+        }
+
         private void LateUpdate()
         {
             if (!enabled) return;
+            PublishLight();
             if (Retracted || Tip == null || BaseTrans == null)
             {
                 InvalidatePose();

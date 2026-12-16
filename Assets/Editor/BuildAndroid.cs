@@ -228,6 +228,8 @@ namespace QuestSaber.EditorTools
                 problems.Add("VR look: EnvironmentDirector turns screen post-processing on again (it washed the stage out).");
             if (!director.Contains("\"_BloomfogCaptureV\""))
                 problems.Add("VR look: EnvironmentDirector does not publish _BloomfogCaptureV.");
+            if (!director.Contains("public const int CaptureMask = 1 << 11;"))
+                problems.Add("VR look: the glow capture must see only the stage lights (layer 11), never sabers or notes.");
             if (!director.Contains("ForceBlackAmbient()"))
                 problems.Add("VR look: EnvironmentDirector no longer forces black ambient.");
 
@@ -235,13 +237,22 @@ namespace QuestSaber.EditorTools
                 if (Code(Path.Combine(shaders, f)).Contains("_BaseColor"))
                     problems.Add("VR look: " + f + " adds an own base colour again (stage surfaces must only show reflected light).");
 
+            // Static stage objects are merged into fixed world-space meshes by static batching at build
+            // time: they can no longer move, so the track/platform stayed put while the room turned with the
+            // stick (the rest of the stage rotated). The stage hangs under the room anchor: nothing may be static.
+            foreach (string dir in new[] { "ArcViewerEnvironmentScenes", Path.Combine("ArcViewerEnvironment", "Prefabs") })
+                foreach (string f in Directory.GetFiles(Path.Combine(Application.dataPath, dir), "*.*", SearchOption.AllDirectories))
+                    if ((f.EndsWith(".unity") || f.EndsWith(".prefab"))
+                        && System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"m_StaticEditorFlags: [1-9]"))
+                        problems.Add("VR look: " + Path.GetFileName(f) + " has static objects - static batching freezes them, they do not turn with the room.");
+
             var urp = UnityEngine.Rendering.GraphicsSettings.defaultRenderPipeline as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
             if (QualitySettings.renderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset q) urp = q;
             if (urp == null || !urp.supportsHDR)
                 problems.Add("VR look: the URP asset has HDR off (the bloomfog capture needs the overdriven lasers).");
 
             if (problems.Count == before)
-                ok.Add("VR look rules (capture-space glow/reflections, glow pass intermediate, no main-camera post, black stage, HDR)");
+                ok.Add("VR look rules (capture-space glow/reflections, glow pass intermediate, no main-camera post, black stage, no static stage objects, HDR)");
         }
 
         /// <summary>

@@ -135,6 +135,7 @@ Shader "Custom/DiffusePlatformShader"
                 // Only laser light (LightHandler); the global `_EnvironmentTint` addition is
                 // REMOVED (colored every surface the same -> arena "blinked" over the whole area).
                 col.rgb += _LaserColor.rgb * _LaserColor.a * _ColorMult;
+                col.rgb += SaberLight(i.worldPos, worldNormal);   // light of the blades on nearby surfaces
 
                 BLOOM_HEIGHT_FOG_APPLY(i, col, _FogStartOffset, _FogScale, _FogHeightOffset, _FogHeightScale);
 
